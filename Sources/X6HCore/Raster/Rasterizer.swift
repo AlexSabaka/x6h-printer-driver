@@ -25,7 +25,8 @@ public struct RenderOptions {
     public var crop: Crop = .auto
     public var threshold = 160           // luminance below → black (AA edges of thin lines survive)
     public var antialias = true
-    public var dither = false
+    public var dither: DitherMode = .none
+    public var gamma = 1.0               // lum^gamma before threshold/dither; < 1 lightens midtones
     public var clipToleranceMm = 3.0     // silently-with-warning clip up to this; refuse beyond unless forceClip
     public var forceClip = false
     public var align: Bitmap1.Align = .center
@@ -63,7 +64,7 @@ public enum Rasterizer {
             ctx.scaleBy(x: sx, y: sy)          // mm → dots
             doc.draw(ctx, mmPerDot)
         }
-        var full = o.dither ? floydSteinberg(lum, wPx, hPx) : threshold(lum, wPx, hPx, o.threshold)
+        var full = Dithering.apply(lum, width: wPx, height: hPx, mode: o.dither, threshold: o.threshold, gamma: o.gamma)
         guard let ink = full.inkBounds else { throw RasterError.blank }
         let docInkMm = CGRect(x: Double(ink.minX) / sx, y: Double(ink.minY) / sy,
                               width: Double(ink.maxX - ink.minX + 1) / sx, height: Double(ink.maxY - ink.minY + 1) / sy)
@@ -147,30 +148,5 @@ public enum Rasterizer {
             }
         }
         return lum
-    }
-
-    static func threshold(_ lum: [UInt8], _ w: Int, _ h: Int, _ t: Int) -> Bitmap1 {
-        Bitmap1(width: w, height: h, pixels: lum.map { Int($0) < t ? 1 : 0 })
-    }
-
-    static func floydSteinberg(_ lum: [UInt8], _ w: Int, _ h: Int) -> Bitmap1 {
-        var v = lum.map { Double($0) }
-        var out = Bitmap1(width: w, height: h)
-        for y in 0 ..< h {
-            for x in 0 ..< w {
-                let i = y * w + x
-                let old = v[i]
-                let new: Double = old < 128 ? 0 : 255
-                out.pixels[i] = new == 0 ? 1 : 0
-                let err = old - new
-                if x + 1 < w { v[i + 1] += err * 7 / 16 }
-                if y + 1 < h {
-                    if x > 0 { v[i + w - 1] += err * 3 / 16 }
-                    v[i + w] += err * 5 / 16
-                    if x + 1 < w { v[i + w + 1] += err * 1 / 16 }
-                }
-            }
-        }
-        return out
     }
 }

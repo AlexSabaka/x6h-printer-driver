@@ -30,7 +30,7 @@ struct X6H: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "x6h",
         abstract: "Native macOS driver for the X6h BLE thermal printer (384-dot, '51 78' protocol).",
-        subcommands: [Scan.self, Status.self, Feed.self, Print.self, Calibrate.self, Raw.self]
+        subcommands: [Scan.self, Status.self, Feed.self, Print.self, Calibrate.self, Test.self, Raw.self]
     )
 }
 
@@ -117,7 +117,8 @@ struct RenderFlags: ParsableArguments {
     @Option(name: .customLong("stroke-mm"), help: "Line width for DXF input.") var strokeMm: Double = 0.2
     @Option(help: "Luminance below this is black (0…255). 160 keeps anti-aliased hairlines.") var threshold: Int = 160
     @Flag(name: .customLong("no-antialias"), help: "Render without anti-aliasing.") var noAntialias = false
-    @Flag(help: "Floyd–Steinberg dither instead of threshold (photos).") var dither = false
+    @Option(help: "none (threshold), fs (Floyd–Steinberg), bayer4, bayer8.") var dither: String = "none"
+    @Option(help: "Gamma applied before threshold/dither: < 1 lighter midtones (dot gain), > 1 darker.") var gamma: Double = 1.0
     @Flag(help: "Allow clipping more than 3 mm to fit the 48 mm head.") var clip = false
     @Option(help: "left, center, right — placement across the paper.") var align: String = "center"
     @Option(help: "Scale factor: 1 = true size, 0.5 = half.") var scale: Double = 1.0
@@ -146,7 +147,10 @@ struct RenderFlags: ParsableArguments {
         }
         o.threshold = threshold
         o.antialias = !noAntialias
-        o.dither = dither
+        guard let mode = DitherMode(rawValue: dither.lowercased()) else { throw ValidationError("--dither must be none, fs, bayer4 or bayer8") }
+        o.dither = mode
+        guard gamma > 0 else { throw ValidationError("--gamma must be positive") }
+        o.gamma = gamma
         o.forceClip = clip
         guard scale > 0 else { throw ValidationError("--scale must be positive") }
         o.scale = scale
@@ -295,4 +299,79 @@ struct Raw: AsyncParsableCommand {
         try await Task.sleep(nanoseconds: UInt64(listen * 1e9))
         for r in p.lastReplies { print("rx: \(r)  raw=\(r.bytes.hexString)") }
     }
+}
+
+struct Test: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Print-quality test patterns (dot-exact, independent of geometry calibration).",
+                                                    subcommands: [Tone.self, Energy.self])
+
+    struct Tone: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Gradient + gray patches per dither mode, one section per gamma → pick --dither/--gamma.")
+        @OptionGroup var dev: DeviceOptions
+        @OptionGroup var opts: PrintOptions
+        @Option(help: "Comma-separated gammas, one section each.") var gammas: String = "1.0,0.7,0.5"
+        @Option(help: "Comma-separated dither modes.") var modes: String = "none,fs,bayer4,bayer8"
+        @Option(help: "Write the pattern as PNG.") var preview: String?
+
+        func run() async throws {
+            let gs = gammas.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            let ms = modes.split(separator: ",").compactMap { DitherMode(rawValue: $0.trimmingCharacters(in: .whitespaces).lowercased()) }
+            guard !gs.isEmpty, !ms.isEmpty else { throw ValidationError("bad --gammas / --modes") }
+            let bmp = TestPatterns.tone(gammas: gs, modes: ms)
+            if let p = preview { try PNGWriter.write(bmp, to: p); eprint("preview: \(p)") }
+            let job = JobBuilder.build(bmp, opts.jobOptions)
+            eprint("tone test: \(bmp.height) lines, gammas \(gs), modes \(ms.map { $0.rawValue })")
+            try await sendJob(job, dev: dev, opts: opts)
+        }
+    }
+
+    struct Energy: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "One labelled detail block per energy × blackening combination.")
+        @OptionGroup var dev: DeviceOptions
+        @OptionGroup var opts: PrintOptions
+        @Option(help: "Comma-separated 0xAF energies.") var energies: String = "3000,4500,6000,8000,10000"
+        @Option(help: "Comma-separated blackening levels 1…5.") var blackenings: String = "3"
+        @Option(help: "Write the first block as PNG.") var preview: String?
+
+        func run() async throws {
+            let es = energies.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            let bs = blackenings.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            guard !es.isEmpty, !bs.isEmpty else { throw ValidationError("bad --energies / --blackenings") }
+            var jobs: [[[UInt8]]] = []
+            var combos: [(Int, Int)] = []
+            for b in bs { for e in es { combos.append((e, b)) } }
+            for (i, (e, b)) in combos.enumerated() {
+                let bmp = TestPatterns.detail(label: "E \(e)  B \(b)  S \(opts.speed)")
+                if i == 0, let p = preview { try PNGWriter.write(bmp, to: p); eprint("preview: \(p)") }
+                var jo = opts.jobOptions
+                jo.energy = UInt16(clamping: e); jo.blackening = b
+                jo.tailFeed = i == combos.count - 1 ? jo.tailFeed : 8
+                jobs.append(JobBuilder.build(bmp, jo))
+            }
+            eprint("energy sweep: \(combos.count) blocks × \(TestPatterns.detail(label: "").height) lines")
+            try await sendJobs(jobs, dev: dev, opts: opts)
+        }
+    }
+}
+
+/// Several jobs on one connection, each waited for its own trailing A3.
+func sendJobs(_ jobs: [[[UInt8]]], dev: DeviceOptions, opts: PrintOptions) async throws {
+    if opts.dryRun {
+        for (i, j) in jobs.enumerated() { print("dry run job \(i + 1): \(j.count) packets, \(JobBuilder.byteCount(j)) bytes\(opts.hex ? "\n" + j.map { $0.hexString }.joined(separator: "\n") : "")") }
+        return
+    }
+    let p = try await dev.connected()
+    defer { p.disconnect() }
+    for (i, job) in jobs.enumerated() {
+        let st = DeviceState(raw: try await p.query(Commands.devState()).payload)
+        if !st.ok { throw ValidationError("printer not ready: \(st)") }
+        let mark = p.replyCount
+        try await p.send(job)
+        let budget = 20.0 + Double(job.count) * 0.05
+        if (try? await p.waitForReply(cmd: Cmd.devState.rawValue, after: mark, timeout: budget)) == nil {
+            eprint("warning: block \(i + 1): no completion reply within \(Int(budget)) s")
+        }
+        eprint("block \(i + 1)/\(jobs.count) done")
+    }
+    try? await Task.sleep(nanoseconds: 300_000_000)
 }

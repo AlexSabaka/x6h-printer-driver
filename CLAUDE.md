@@ -27,4 +27,6 @@ Swift CLI (`x6h`) that drives the X6h-4822 BLE thermal printer from macOS. Purpo
   800 lines) — that reply is the completion signal; the busy bit was never seen.
 - Status: CLI v0.1 (phases A–C) and GUI v0.2 (phases A–C) done; both patterns print at true scale.
   UI/UX design pass is Sable's: `docs/ui-brief-for-sable.md`.
+- Tone: `Dithering` (threshold / FS / Bayer 4·8 + gamma) and `TestPatterns` (tone strip, energy detail block)
+  are dot-space, not mm-space — deliberately independent of calibration.
 - Out of scope so far: 4-bpp gray/LZO (`CF`), Classic-BT SPP, CUPS/GUI.

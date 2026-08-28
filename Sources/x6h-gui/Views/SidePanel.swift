@@ -34,12 +34,16 @@ struct SidePanel: View {
                 Toggle("Allow clipping beyond 3 mm", isOn: $model.forceClip)
             }
             Section("Image") {
-                Toggle("Dither (photos)", isOn: $model.dither)
-                if !model.dither {
+                Picker("Dither", selection: $model.dither) {
+                    Text("Threshold").tag(DitherMode.none); Text("Floyd–Steinberg").tag(DitherMode.fs)
+                    Text("Bayer 4×4").tag(DitherMode.bayer4); Text("Bayer 8×8").tag(DitherMode.bayer8)
+                }
+                if model.dither == .none {
                     LabeledContent("Threshold \(model.threshold)") {
                         Slider(value: Binding(get: { Double(model.threshold) }, set: { model.threshold = Int($0) }), in: 1 ... 254).frame(width: 140)
                     }
                 }
+                LabeledContent("Gamma (< 1 lighter)") { MmField(value: model.gamma) { model.gamma = max(0.1, min(4, $0)) } }
                 Toggle("Anti-alias", isOn: $model.antialias)
                 if model.isDXF {
                     LabeledContent("DXF stroke (mm)") { MmField(value: model.strokeMm) { model.strokeMm = max(0.05, min(5, $0)) } }

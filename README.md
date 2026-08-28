@@ -61,6 +61,20 @@ Useful flags: `--threshold 160` (anti-aliased hairlines survive), `--no-antialia
 Print-side knobs: `--energy` (0xAF, default 5000), `--speed` (0xBD, 10), `--blackening` (0xA4, 3),
 `--feed` (tail feed lines, 144), `--raw-lines`, `--dry-run [--hex]`.
 
+### Quality tests
+
+Geometry is one calibration; tone is another. Two dot-exact patterns (no geometry dependence):
+
+```sh
+x6h test tone [--gammas 1.0,0.7,0.5] [--modes none,fs,bayer4,bayer8]   # gradient + patches per dither mode
+x6h test energy [--energies 3000,4500,6000,8000,10000] [--blackenings 3] # one detail block per combination
+```
+
+Read the tone strip to choose `--dither` and `--gamma` (thermal dot gain makes midtones print dark;
+`--gamma 0.7`-ish usually linearises them). Read the energy sweep to choose `--energy`/`--blackening`:
+solid block fully black, 1-dot lines still separate, 1-px checker not smeared, 8 px text legible.
+The app has both under Printer → Print Tone Test / Print Detail Block and exposes dither mode + gamma.
+
 ### Calibration
 
 The head has 384 dots on nominally 8 dots/mm; the feed axis is whatever the stepper does

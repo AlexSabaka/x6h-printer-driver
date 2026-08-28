@@ -184,5 +184,29 @@ do {
     try? FileManager.default.removeItem(at: tmp)
 }
 
+
+// Dithering + test patterns
+do {
+    let w = 64, h = 64
+    let mid = [UInt8](repeating: 128, count: w * h)
+    for m in [DitherMode.fs, .bayer4, .bayer8] {
+        let cov = Double(Dithering.apply(mid, width: w, height: h, mode: m).inkCount) / Double(w * h)
+        check(abs(cov - 0.5) < 0.03, "\(m.rawValue) 50 % gray → ~50 % ink (got \(cov))")
+    }
+    check(Dithering.apply(mid, width: w, height: h, mode: .none, threshold: 128).inkCount, 0, "threshold 128 leaves lum 128 white")
+    check(Dithering.apply(mid, width: w, height: h, mode: .none, threshold: 129).inkCount, w * h, "threshold 129 makes lum 128 black")
+    let light = Double(Dithering.apply(mid, width: w, height: h, mode: .bayer8, gamma: 0.5).inkCount) / Double(w * h)
+    check(light < 0.35, "gamma 0.5 lightens midtones (ink \(light))")
+    let tone = TestPatterns.tone()
+    check(tone.width, 384, "tone pattern width")
+    check(tone.height > 900 && tone.inkCount > 50_000, "tone pattern has content (\(tone.height) lines, ink \(tone.inkCount))")
+    let det = TestPatterns.detail(label: "E 5000 B 3")
+    check([det.width, det.height], [384, 232], "detail block dims")
+    check(det[40, 50], 1, "detail solid block is black")
+    check(det[8, 98] == 1 && det[8, 99] == 0, "1-dot line is exactly one dot")
+    check(det.inkCount > 8000 && det.inkCount < 60_000, "detail block ink plausible (\(det.inkCount))")
+    check((0 ..< 384).contains { det[$0, 10] == 1 }, "label text rendered")
+}
+
 print(failures == 0 ? "OK — \(checks) checks passed" : "FAILED — \(failures)/\(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

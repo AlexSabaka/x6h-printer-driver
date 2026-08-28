@@ -23,7 +23,8 @@ final class AppModel: ObservableObject {
     @Published var marginAcross = 0.0 { didSet { scheduleRender(); persist() } }
     @Published var marginFeed = 0.0 { didSet { scheduleRender(); persist() } }
     @Published var threshold = 160 { didSet { scheduleRender(); persist() } }
-    @Published var dither = false { didSet { scheduleRender(); persist() } }
+    @Published var dither: DitherMode = .none { didSet { scheduleRender(); persist() } }
+    @Published var gamma = 1.0 { didSet { scheduleRender(); persist() } }
     @Published var antialias = true { didSet { scheduleRender(); persist() } }
     @Published var align: Bitmap1.Align = .center { didSet { scheduleRender(); persist() } }
     @Published var forceClip = false { didSet { scheduleRender() } }
@@ -54,7 +55,8 @@ final class AppModel: ObservableObject {
         if d.object(forKey: "marginAcross") != nil { marginAcross = d.double(forKey: "marginAcross") }
         if d.object(forKey: "marginFeed") != nil { marginFeed = d.double(forKey: "marginFeed") }
         if d.object(forKey: "threshold") != nil { threshold = d.integer(forKey: "threshold") }
-        if d.object(forKey: "dither") != nil { dither = d.bool(forKey: "dither") }
+        if let m = d.string(forKey: "ditherMode").flatMap(DitherMode.init(rawValue:)) { dither = m }
+        if d.object(forKey: "gamma") != nil, d.double(forKey: "gamma") > 0 { gamma = d.double(forKey: "gamma") }
         if d.object(forKey: "antialias") != nil { antialias = d.bool(forKey: "antialias") }
         if let a = d.string(forKey: "align") { align = a == "left" ? .left : a == "right" ? .right : .center }
         if d.object(forKey: "strokeMm") != nil { strokeMm = d.double(forKey: "strokeMm") }
@@ -69,7 +71,7 @@ final class AppModel: ObservableObject {
         guard !loadingPrefs else { return }
         let d = UserDefaults.standard
         d.set(marginAcross, forKey: "marginAcross"); d.set(marginFeed, forKey: "marginFeed")
-        d.set(threshold, forKey: "threshold"); d.set(dither, forKey: "dither"); d.set(antialias, forKey: "antialias")
+        d.set(threshold, forKey: "threshold"); d.set(dither.rawValue, forKey: "ditherMode"); d.set(gamma, forKey: "gamma"); d.set(antialias, forKey: "antialias")
         d.set(align == .left ? "left" : align == .right ? "right" : "center", forKey: "align")
         d.set(strokeMm, forKey: "strokeMm")
         d.set(energy, forKey: "energy"); d.set(blackening, forKey: "blackening"); d.set(speed, forKey: "speed"); d.set(tailFeed, forKey: "tailFeed")
@@ -93,6 +95,7 @@ final class AppModel: ObservableObject {
         o.marginFeedMm = marginFeed
         o.threshold = threshold
         o.dither = dither
+        o.gamma = gamma
         o.antialias = antialias
         o.align = align
         o.forceClip = forceClip

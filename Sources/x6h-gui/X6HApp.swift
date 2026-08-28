@@ -51,6 +51,11 @@ struct X6HApp: App {
                 Button("Feed 5 cm") { Task { await printer.feed(lines: Int((50 * model.calibration.dotsPerMmY).rounded())) } }
                     .disabled(printer.isBusy)
                 Divider()
+                Button("Print Tone Test (γ 1.0 / 0.7 / 0.5)") { Task { await printer.send(JobBuilder.build(TestPatterns.tone(), model.jobOptions)) } }
+                    .disabled(printer.isBusy)
+                Button("Print Detail Block (current energy)") { Task { await printer.send(JobBuilder.build(TestPatterns.detail(label: "E \(model.energy)  B \(model.blackening)  S \(model.speed)"), model.jobOptions)) } }
+                    .disabled(printer.isBusy)
+                Divider()
                 Button("Calibrate…") { model.showCalibration = true }.keyboardShortcut("c", modifiers: [.command, .shift])
             }
         }
