@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.sabaka.x6h.cli</string>
+	<key>CFBundleName</key>
+	<string>x6h</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.4</string>
+	<key>CFBundleVersion</key>
+	<string>4</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>x6h prints to the X6h thermal printer over Bluetooth LE — including jobs sent to the X6h system printer.</string>
+</dict>
+</plist>

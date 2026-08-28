@@ -7,8 +7,9 @@ Built to print drill/gasket templates at **exactly 100 % scale** — no phone, n
 
 ![x6h.app](docs/screenshot.png)
 
-Two front ends on one core: the **`x6h` CLI** (automation, scripts, a future MCP) and **`x6h.app`**
-(open a PDF/SVG/DXF/image, pick the page, drag the region, rotate, scale, print).
+Three front ends on one core: the **`x6h` CLI** (automation, scripts, a future MCP), **`x6h.app`**
+(open a PDF/SVG/DXF/image, pick the page, drag the region, rotate, scale, print), and a **system printer**
+(`x6h driver install` → ⌘P from any app, AirPrint from a phone).
 
 ## Build
 
@@ -97,11 +98,42 @@ Every later `print` uses those factors.
 Test patterns in `examples/`: `ring-drill-template.svg` (100 mm bar, 4 × Ø12 hubs, 48 × Ø1.5 holes)
 and `ring-gasket.dxf` (100 × 25 mm outline) — print with `--rotate 90`.
 
+## System printer (⌘P from any app)
+
+`x6h driver install` registers **X6h** as a regular macOS printer — IPP Everywhere / AirPrint class,
+so phones on the LAN see it too. macOS's own `/usr/bin/ippeveprinter` runs from a per-user LaunchAgent
+(`~/Library/LaunchAgents/dev.sabaka.x6h.ipp.plist`, program `x6h driver serve`) with the attributes in
+`x6h.conf`, and runs `x6h-ippcmd` for every job: cupsd renders the page to 8-bit gray at 203 dpi
+(Apple raster), the command resamples it to the calibrated head/feed pitch, dithers with the preferred
+settings, trims the blank tail and prints over BLE. Nothing is scaled to fit.
+
+```sh
+swift build -c release
+.build/release/x6h driver install [--port 8631] [--local] [--debug]   # binaries → App Support, agent, lpadmin -m everywhere
+.build/release/x6h driver status
+.build/release/x6h driver uninstall [--purge]
+```
+
+- Paper sizes: 48 × 50 / 100 / 150 / 200 / 297 mm and *Custom* (48 × 20…1000 mm via "Manage Custom Sizes…").
+  Media type *Continuous* (default) ends the strip 2 mm after the last ink row; *Labels* prints the full page.
+- Log: `~/Library/Logs/x6h/ipp.log`. Failures (printer off, no paper, cover open, page wider than the head)
+  show as the job's message in the printer queue window; the queue is not paused.
+- Bluetooth: the agent runs as `x6h` — allow it when macOS asks (System Settings › Privacy & Security ›
+  Bluetooth). Rebuilding changes the ad-hoc signature, so a reinstall may ask again.
+- Keep the dialog at Scale 100 % and pick an X6h paper size. Raster images are scaled by the dialog and by
+  cupsd's image filter; for a true-size PNG use `x6h print --width-mm` or the app.
+- Not yet: copies (printed once), `x6h driver serve` by hand needs the queue added once (`lpadmin -p X6h -E
+  -v ipp://localhost:8631/ipp/print -m everywhere`).
+- Why not a CUPS backend: cupsd runs backends as `_lp` outside the login session, where CoreBluetooth
+  cannot ask for permission (Apple's own Bluetooth backend relies on a private entitlement), and macOS 26
+  has dropped PPD-based drivers.
+
 ## Layout
 
 ```
 Sources/X6HCore     protocol · raster pipeline (SVG/PDF/DXF/raster → 384-dot bitmap) · BLE transport · calibration
-Sources/x6h         the CLI
+Sources/x6h         the CLI (incl. `x6h driver …`, the system-printer installer)
+Sources/x6h-ippcmd  ippeveprinter's print command: URF/PWG raster → BLE
 Sources/x6h-gui     the SwiftUI app (scripts/bundle.sh wraps it into x6h.app)
 Sources/x6h-selftest  unit checks as a plain executable
 examples/           the two test patterns this was built for

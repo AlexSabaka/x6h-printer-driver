@@ -11,8 +11,56 @@ public enum IPPDriver {
 
     public static var supportDir: URL { Calibration.url.deletingLastPathComponent() }        // ~/Library/Application Support/x6h
     public static var confURL: URL { supportDir.appendingPathComponent("x6h.conf") }
+    public static var binDir: URL { supportDir.appendingPathComponent("bin") }                // installed copies of x6h + x6h-ippcmd
     public static var spoolURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!.appendingPathComponent("x6h/spool")
+    }
+    public static var logURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/x6h/ipp.log")
+    }
+    public static var launchAgentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(launchdLabel).plist")
+    }
+    public static func printerURI(port: Int = defaultPort) -> String { "ipp://localhost:\(port)/ipp/print" }
+
+    /// LaunchAgent that keeps `x6h driver serve` running in the login session (KeepAlive restarts it
+    /// after a crash or after ippeveprinter exits; ThrottleInterval keeps a bind failure from spinning).
+    public static func launchAgentPlist(x6h: String, port: Int = defaultPort, local: Bool = false, debug: Bool = false) -> String {
+        var args = [x6h, "driver", "serve", "--port", String(port)]
+        if local { args.append("--local") }
+        if debug { args.append("-v") }
+        let xml = { (s: String) -> String in
+            s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        }
+        let argXML = args.map { "\t\t<string>\(xml($0))</string>" }.joined(separator: "\n")
+        let envXML = debug ? "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>X6H_IPPCMD_DEBUG</key>\n\t\t<string>1</string>\n\t</dict>\n" : ""
+        return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+        \t<key>Label</key>
+        \t<string>\(launchdLabel)</string>
+        \t<key>ProgramArguments</key>
+        \t<array>
+        \(argXML)
+        \t</array>
+        \(envXML)\t<key>RunAtLoad</key>
+        \t<true/>
+        \t<key>KeepAlive</key>
+        \t<true/>
+        \t<key>ThrottleInterval</key>
+        \t<integer>10</integer>
+        \t<key>ProcessType</key>
+        \t<string>Interactive</string>
+        \t<key>StandardOutPath</key>
+        \t<string>\(xml(logURL.path))</string>
+        \t<key>StandardErrorPath</key>
+        \t<string>\(xml(logURL.path))</string>
+        </dict>
+        </plist>
+
+        """
     }
 
     /// `ippeveprinter` arguments. `-a` excludes `-f/-M/-m/-s`, so formats are the built-in

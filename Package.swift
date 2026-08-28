@@ -11,10 +11,15 @@ let package = Package(
         // Protocol, raster pipeline, BLE transport.
         .target(name: "X6HCore", path: "Sources/X6HCore"),
         // The CLI.
+        // The Info.plist is embedded in the binary (__TEXT,__info_plist) so TCC can attribute Bluetooth
+        // use by the `x6h driver serve` LaunchAgent to "x6h" with a usage description.
         .executableTarget(
             name: "x6h",
             dependencies: ["X6HCore", .product(name: "ArgumentParser", package: "swift-argument-parser")],
-            path: "Sources/x6h"
+            path: "Sources/x6h",
+            exclude: ["Resources"],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+                                           "-Xlinker", Context.packageDirectory + "/Sources/x6h/Resources/Info.plist"])]
         ),
         // SwiftUI app; scripts/bundle.sh wraps it into x6h.app.
         .executableTarget(name: "x6h-gui", dependencies: ["X6HCore"], path: "Sources/x6h-gui", exclude: ["Resources"]),
