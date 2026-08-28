@@ -62,32 +62,21 @@ final class PrinterModel: ObservableObject {
         }
     }
 
-    /// Same contract as the CLI's sendJob: state check → stream → wait for the trailing A3.
+    /// `PrintSession` contract (shared with the CLI and the IPP command): state check → stream → trailing A3.
     func send(_ job: [[UInt8]]) async {
         if !isReady { await connect() }
         guard isReady else { return }
         let prior = state
+        state = .printing(0)
         do {
-            var st = DeviceState(raw: [])
-            for attempt in 1 ... 4 {
-                if let r = try? await printer.query(Commands.devState(), timeout: 2) { st = DeviceState(raw: r.payload); break }
-                if attempt == 4 { throw BLEError.timeout("printer does not answer status (0xA3)") }
-                try? await Task.sleep(nanoseconds: 700_000_000)
-            }
-            lastStatus = st.description
-            guard st.ok else { state = .error("printer not ready: \(st)"); return }
-            state = .printing(0)
-            let mark = printer.replyCount
-            try await printer.send(job) { done, total in
-                Task { @MainActor in self.state = .printing(Double(done) / Double(total)) }
-            }
-            let budget = 20.0 + Double(job.count) * 0.05
-            if let r = try? await printer.waitForReply(cmd: Cmd.devState.rawValue, after: mark, timeout: budget) {
-                lastStatus = DeviceState(raw: r.payload).description
-            } else {
-                append("warning: no completion reply within \(Int(budget)) s")
-            }
+            let st = try await PrintSession.send([job], on: printer,
+                                                 log: { [weak self] s in Task { @MainActor in self?.append(s) } },
+                                                 progress: { [weak self] p in Task { @MainActor in self?.state = .printing(p.fraction) } })
+            if let st { lastStatus = st.description }
             state = prior
+        } catch PrintSessionError.notReady(let st, _) {
+            lastStatus = st.description
+            state = .error("printer not ready: \(st)")
         } catch {
             state = .error("\(error)")
         }

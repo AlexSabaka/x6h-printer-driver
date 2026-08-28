@@ -18,6 +18,8 @@ let package = Package(
         ),
         // SwiftUI app; scripts/bundle.sh wraps it into x6h.app.
         .executableTarget(name: "x6h-gui", dependencies: ["X6HCore"], path: "Sources/x6h-gui", exclude: ["Resources"]),
+        // Print command run by /usr/bin/ippeveprinter for every job of the "X6h" system printer.
+        .executableTarget(name: "x6h-ippcmd", dependencies: ["X6HCore"], path: "Sources/x6h-ippcmd"),
         // Unit checks as a plain executable: this machine has Command Line Tools only (no XCTest).
         .executableTarget(name: "x6h-selftest", dependencies: ["X6HCore"], path: "Sources/x6h-selftest"),
     ]

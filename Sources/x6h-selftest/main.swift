@@ -219,5 +219,73 @@ do {
     check(PrintDefaults.url.deletingLastPathComponent(), Calibration.url.deletingLastPathComponent(), "same directory as calibration")
 }
 
+
+// System-printer path: raster in → 384-dot strip (PageFit), PWG/URF decoding (RasterInput), IPP env (IPPJob)
+do {
+    // resample: 384 × 400, one black row at y = 200; fy 0.995 drops 2 rows but keeps the hairline (min-merge)
+    let w = 384, h = 400
+    var lum = [UInt8](repeating: 255, count: w * h)
+    for x in 0 ..< w { lum[200 * w + x] = 0 }
+    let r = PageFit.resample(lum, width: w, height: h, fx: 1, fy: 0.995)
+    check([r.width, r.height], [384, 398], "resample fy 0.995: 400 → 398 rows")
+    let blackRows = (0 ..< r.height).filter { y in (0 ..< r.width).allSatisfy { r.lum[y * r.width + $0] == 0 } }
+    check(blackRows.count, 1, "hairline survives row dropping (rows \(blackRows))")
+    check(r.lum.filter { $0 == 0 }.count, 384, "no extra ink after resampling")
+    let same = PageFit.resample(lum, width: w, height: h, fx: 1, fy: 1)
+    check(same.lum == lum && same.height == h, "fy 1 is identity")
+    let wide = PageFit.resample(lum, width: w, height: h, fx: 1.0062, fy: 1)
+    check(wide.width, 386, "fx 1.0062: 384 → 386 columns")
+    check(wide.lum.filter { $0 == 0 }.count, 386, "widened hairline row stays a full row")
+
+    // fit: dpi equal to the head pitch → no resampling; placement / clipping / refusal / blank / trim
+    var pol = PagePolicy()
+    pol.dotsPerMmX = 203 / 25.4; pol.dotsPerMmY = 203 / 25.4; pol.trimTrailing = false
+    func page(_ pw: Int, _ ph: Int, ink: [(Int, Int)]) -> GrayPage {
+        var l = [UInt8](repeating: 255, count: pw * ph)
+        for (x, y) in ink { l[y * pw + x] = 0 }
+        return GrayPage(width: pw, height: ph, lum: l, dpiX: 203, dpiY: 203)
+    }
+    let narrow = try! PageFit.bitmap(page(200, 10, ink: [(0, 0)]), pol)!
+    check([narrow.bitmap.width, narrow.bitmap.height, Int(narrow.bitmap[92, 0])], [384, 10, 1], "200-px page centered at x = 92")
+    let slightly = try! PageFit.bitmap(page(400, 10, ink: [(8, 0), (391, 0)]), pol)!
+    check([slightly.bitmap.width, slightly.warnings.count, Int(slightly.bitmap[0, 0]), Int(slightly.bitmap[383, 0])], [384, 1, 1, 1], "400-px page clipped symmetrically with one warning")
+    check((try? PageFit.bitmap(page(1678, 10, ink: [(0, 0)]), pol)) == nil, "A4-wide raster (1678 px) refused")
+    check(try! PageFit.bitmap(page(384, 10, ink: []), pol) == nil, "blank page → nil")
+    pol.trimTrailing = true
+    let long = try! PageFit.bitmap(page(384, 800, ink: (0 ..< 240).map { (5, $0) }), pol)!
+    check(long.bitmap.height, 240 + Int((2 * pol.dotsPerMmY).rounded()), "trailing blank trimmed to last ink + 2 mm (got \(long.bitmap.height))")
+    check(try! PageFit.bitmap(page(384, 800, ink: [(5, 100)]), pol)!.bitmap.height, 101 + Int((2 * pol.dotsPerMmY).rounded()), "leading blank rows are kept")
+
+    // PWG round trip through libcups: sgray_8 page + black_1 page
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("x6h-selftest-\(getpid()).pwg").path
+    let p1 = page(10, 4, ink: [(3, 1)])
+    let p2 = page(16, 2, ink: [(9, 1)])
+    try! RasterInput.writePWG([p1, p2], to: tmp, oneBitK: [1])
+    var pages: [GrayPage] = []
+    try! RasterInput.readPages(path: tmp) { pages.append($0) }
+    check(pages.count, 2, "pwg: two pages read back")
+    check(pages.map { [$0.width, $0.height, Int($0.dpiX), Int($0.dpiY), $0.index] }, [[10, 4, 203, 203, 1], [16, 2, 203, 203, 2]], "pwg: page geometry")
+    check(pages.first?.lum == p1.lum, "pwg: sgray_8 page identical")
+    check(pages.last?.lum == p2.lum, "pwg: black_1 page decoded with 1 = ink, MSB first")
+    try? FileManager.default.removeItem(atPath: tmp)
+    check((try? RasterInput.readPages(path: svgPath) { _ in }) == nil, "non-raster file refused")
+
+    // IPPJob from the environment ippeveprinter builds
+    let j = IPPJob(env: ["CONTENT_TYPE": "image/urf", "IPP_COPIES": "250",
+                         "IPP_MEDIA_COL": "{media-size={x-dimension=4800 y-dimension=10000} media-type=labels media-source=main}"])
+    check([j.contentType, j.mediaType ?? "-", String(j.copies), String(j.collated)], ["image/urf", "labels", "99", "true"], "IPPJob parses type, media-type, clamps copies")
+    let j2 = IPPJob(env: ["IPP_MULTIPLE_DOCUMENT_HANDLING": "separate-documents-uncollated-copies"])
+    check([j2.copies, j2.collated ? 1 : 0, j2.mediaType == nil ? 1 : 0], [1, 0, 1], "IPPJob defaults")
+    check(IPPJob.member("media-type", in: "{media-size-name=custom_x6h-100mm_48x100mm media-type=continuous}"), "continuous", "member after a hyphenated value")
+
+    // the attribute file: every fixed size appears in all three media attributes, ranges present
+    let conf = IPPDriver.conf
+    for mm in IPPDriver.fixedLengthsMm {
+        check(conf.components(separatedBy: "custom_x6h-\(mm)mm_48x\(mm)mm").count - 1 >= 2, "conf lists 48x\(mm) in media-supported and media-col-database")
+    }
+    check(conf.contains("rangeOfInteger y-dimension 2000-100000") && conf.contains("media-default custom_x6h-100mm_48x100mm"), "conf has the custom range and the 100 mm default")
+    check(IPPDriver.arguments(conf: "c", command: "k").contains("-D") && !IPPDriver.arguments(conf: "c", command: "k").contains("-f"), "ippeveprinter args: -D set, no -f with -a")
+}
+
 print(failures == 0 ? "OK — \(checks) checks passed" : "FAILED — \(failures)/\(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

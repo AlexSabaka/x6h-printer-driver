@@ -30,7 +30,7 @@ struct X6H: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "x6h",
         abstract: "Native macOS driver for the X6h BLE thermal printer (384-dot, '51 78' protocol).",
-        subcommands: [Scan.self, Status.self, Feed.self, Print.self, Calibrate.self, Test.self, Defaults.self, Raw.self]
+        subcommands: [Scan.self, Status.self, Feed.self, Print.self, Calibrate.self, Test.self, Defaults.self, Driver.self, Raw.self]
     )
 }
 
@@ -258,46 +258,31 @@ struct Calibrate: AsyncParsableCommand {
     }
 }
 
-/// A3 right after (re)connecting is occasionally ignored while the printer finishes its previous job.
-func queryState(_ p: BLEPrinter, retries: Int = 4) async throws -> DeviceState {
-    var lastError: Error = BLEError.timeout("no reply to 0xA3")
-    for attempt in 1 ... retries {
-        do { return DeviceState(raw: try await p.query(Commands.devState(), timeout: 2).payload) } catch {
-            lastError = error
-            if attempt < retries { try? await Task.sleep(nanoseconds: 700_000_000) }
-        }
-    }
-    throw lastError
-}
-
 func sendJob(_ job: [[UInt8]], dev: DeviceOptions, opts: PrintOptions) async throws {
     if opts.dryRun {
         if opts.hex { for pk in job { print(pk.hexString) } }
         print("dry run: \(job.count) packets, \(JobBuilder.byteCount(job)) bytes — nothing sent")
         return
     }
+    try await sendBlocks([job], dev: dev)
+}
+
+/// One connection, `PrintSession` contract per block (state check → stream → trailing A3).
+func sendBlocks(_ blocks: [[[UInt8]]], dev: DeviceOptions) async throws {
     let p = try await dev.connected()
     defer { p.disconnect() }
-    let st = try await queryState(p)
-    eprint("printer state: \(st)")
-    if !st.ok { throw ValidationError("printer not ready: \(st)") }
-    let t0 = Date()
-    let mark = p.replyCount
     var lastPct = -1
-    try await p.send(job) { done, total in
-        let pct = done * 100 / total
-        if pct / 10 != lastPct / 10 { eprint("  \(pct)%"); lastPct = pct }
-    }
-    eprint("sent in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, printing…")
-    // The job ends with 0xA3; its reply comes back once the printer has worked through the buffer.
-    let budget = 20.0 + Double(job.count) * 0.05
     do {
-        let r = try await p.waitForReply(cmd: Cmd.devState.rawValue, after: mark, timeout: budget)
-        eprint("done in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s: \(DeviceState(raw: r.payload))")
-    } catch {
-        eprint("warning: no completion reply within \(Int(budget)) s — the printer may still be finishing; job was fully sent")
+        try await PrintSession.send(blocks, on: p, log: eprint) { pr in
+            guard pr.blocks == 1 else { return }
+            let pct = pr.done * 100 / max(1, pr.total)
+            if pct / 10 != lastPct / 10 { eprint("  \(pct)%"); lastPct = pct }
+        } completed: { n, _ in
+            if blocks.count > 1 { eprint("block \(n)/\(blocks.count) done") }
+        }
+    } catch let e as PrintSessionError {
+        throw ValidationError(e.description)
     }
-    try? await Task.sleep(nanoseconds: 300_000_000)
 }
 
 struct Raw: AsyncParsableCommand {
@@ -380,25 +365,7 @@ func sendJobs(_ jobs: [[[UInt8]]], dev: DeviceOptions, opts: PrintOptions) async
         for (i, j) in jobs.enumerated() { print("dry run job \(i + 1): \(j.count) packets, \(JobBuilder.byteCount(j)) bytes\(opts.hex ? "\n" + j.map { $0.hexString }.joined(separator: "\n") : "")") }
         return
     }
-    let p = try await dev.connected()
-    defer { p.disconnect() }
-    for (i, job) in jobs.enumerated() {
-        if i == 0 {
-            let st = try await queryState(p)
-            eprint("printer state: \(st)")
-            if !st.ok { throw ValidationError("printer not ready: \(st)") }
-        } else if let st = try? await queryState(p, retries: 2), !st.ok {
-            throw ValidationError("printer not ready before block \(i + 1): \(st)")
-        }
-        let mark = p.replyCount
-        try await p.send(job)
-        let budget = 20.0 + Double(job.count) * 0.05
-        if (try? await p.waitForReply(cmd: Cmd.devState.rawValue, after: mark, timeout: budget)) == nil {
-            eprint("warning: block \(i + 1): no completion reply within \(Int(budget)) s")
-        }
-        eprint("block \(i + 1)/\(jobs.count) done")
-    }
-    try? await Task.sleep(nanoseconds: 300_000_000)
+    try await sendBlocks(jobs, dev: dev)
 }
 
 struct Defaults: ParsableCommand {
