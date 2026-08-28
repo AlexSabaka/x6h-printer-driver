@@ -68,7 +68,12 @@ final class PrinterModel: ObservableObject {
         guard isReady else { return }
         let prior = state
         do {
-            let st = DeviceState(raw: try await printer.query(Commands.devState()).payload)
+            var st = DeviceState(raw: [])
+            for attempt in 1 ... 4 {
+                if let r = try? await printer.query(Commands.devState(), timeout: 2) { st = DeviceState(raw: r.payload); break }
+                if attempt == 4 { throw BLEError.timeout("printer does not answer status (0xA3)") }
+                try? await Task.sleep(nanoseconds: 700_000_000)
+            }
             lastStatus = st.description
             guard st.ok else { state = .error("printer not ready: \(st)"); return }
             state = .printing(0)

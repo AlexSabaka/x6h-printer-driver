@@ -250,6 +250,18 @@ struct Calibrate: AsyncParsableCommand {
     }
 }
 
+/// A3 right after (re)connecting is occasionally ignored while the printer finishes its previous job.
+func queryState(_ p: BLEPrinter, retries: Int = 4) async throws -> DeviceState {
+    var lastError: Error = BLEError.timeout("no reply to 0xA3")
+    for attempt in 1 ... retries {
+        do { return DeviceState(raw: try await p.query(Commands.devState(), timeout: 2).payload) } catch {
+            lastError = error
+            if attempt < retries { try? await Task.sleep(nanoseconds: 700_000_000) }
+        }
+    }
+    throw lastError
+}
+
 func sendJob(_ job: [[UInt8]], dev: DeviceOptions, opts: PrintOptions) async throws {
     if opts.dryRun {
         if opts.hex { for pk in job { print(pk.hexString) } }
@@ -258,7 +270,7 @@ func sendJob(_ job: [[UInt8]], dev: DeviceOptions, opts: PrintOptions) async thr
     }
     let p = try await dev.connected()
     defer { p.disconnect() }
-    let st = DeviceState(raw: try await p.query(Commands.devState()).payload)
+    let st = try await queryState(p)
     eprint("printer state: \(st)")
     if !st.ok { throw ValidationError("printer not ready: \(st)") }
     let t0 = Date()
@@ -363,8 +375,13 @@ func sendJobs(_ jobs: [[[UInt8]]], dev: DeviceOptions, opts: PrintOptions) async
     let p = try await dev.connected()
     defer { p.disconnect() }
     for (i, job) in jobs.enumerated() {
-        let st = DeviceState(raw: try await p.query(Commands.devState()).payload)
-        if !st.ok { throw ValidationError("printer not ready: \(st)") }
+        if i == 0 {
+            let st = try await queryState(p)
+            eprint("printer state: \(st)")
+            if !st.ok { throw ValidationError("printer not ready: \(st)") }
+        } else if let st = try? await queryState(p, retries: 2), !st.ok {
+            throw ValidationError("printer not ready before block \(i + 1): \(st)")
+        }
         let mark = p.replyCount
         try await p.send(job)
         let budget = 20.0 + Double(job.count) * 0.05
