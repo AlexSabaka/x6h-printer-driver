@@ -80,7 +80,7 @@ The app has both under Printer → Print Tone Test / Print Detail Block and expo
 
 ```sh
 x6h defaults                                   # show
-x6h defaults --energy 8000 --dither fs --gamma 0.6
+x6h defaults --energy 8000 --dither fs --gamma 0.6 [--trim off]
 ```
 
 Stored in `~/Library/Application Support/x6h/settings.json` next to the calibration; the CLI uses
@@ -103,9 +103,10 @@ and `ring-gasket.dxf` (100 × 25 mm outline) — print with `--rotate 90`.
 `x6h driver install` registers **X6h** as a regular macOS printer — IPP Everywhere / AirPrint class,
 so phones on the LAN see it too. macOS's own `/usr/bin/ippeveprinter` runs from a per-user LaunchAgent
 (`~/Library/LaunchAgents/dev.sabaka.x6h.ipp.plist`, program `x6h driver serve`) with the attributes in
-`x6h.conf`, and runs `x6h-ippcmd` for every job: cupsd renders the page to 8-bit gray at 203 dpi
-(Apple raster), the command resamples it to the calibrated head/feed pitch, dithers with the preferred
-settings, trims the blank tail and prints over BLE. Nothing is scaled to fit.
+`x6h.conf`, and runs `x6h driver job` (through a two-line `ippcmd` shim) for every job: cupsd renders
+the page to 8-bit gray at 203 dpi (Apple raster), the command resamples it to the calibrated head/feed
+pitch, dithers with the preferred settings, trims the blank tail and prints over BLE. Nothing is scaled
+to fit. Copies and multi-page documents print as consecutive blocks on one connection.
 
 ```sh
 swift build -c release
@@ -115,15 +116,20 @@ swift build -c release
 ```
 
 - Paper sizes: 48 × 50 / 100 / 150 / 200 / 297 mm and *Custom* (48 × 20…1000 mm via "Manage Custom Sizes…").
-  Media type *Continuous* (default) ends the strip 2 mm after the last ink row; *Labels* prints the full page.
+- The strip normally ends 2 mm after the last ink row; `x6h defaults --trim off` prints the full page length
+  (labels, tear-off consistency). The dialog's *Media Type: Labels* does the same per job, but only for clients
+  that forward it (AirPrint from a phone, `ipptool`) — macOS's cupsd drops `media-type` on its way out.
 - Log: `~/Library/Logs/x6h/ipp.log`. Failures (printer off, no paper, cover open, page wider than the head)
   show as the job's message in the printer queue window; the queue is not paused.
-- Bluetooth: the agent runs as `x6h` — allow it when macOS asks (System Settings › Privacy & Security ›
-  Bluetooth). Rebuilding changes the ad-hoc signature, so a reinstall may ask again.
+- Bluetooth: everything that touches the radio runs as the installed `x6h` binary (the agent and, via the
+  shim, each job) — allow it when macOS asks (System Settings › Privacy & Security › Bluetooth). That grant
+  has survived rebuild + reinstall cycles; a second helper binary did not, which is why there is none.
 - Keep the dialog at Scale 100 % and pick an X6h paper size. Raster images are scaled by the dialog and by
   cupsd's image filter; for a true-size PNG use `x6h print --width-mm` or the app.
-- Not yet: copies (printed once), `x6h driver serve` by hand needs the queue added once (`lpadmin -p X6h -E
-  -v ipp://localhost:8631/ipp/print -m everywhere`).
+- `x6h driver serve` runs the same thing in the foreground (add the queue once with `lpadmin -p X6h -E -v
+  ipp://localhost:8631/ipp/print -m everywhere`); `x6h driver conf` prints the attribute file.
+- Conformance: `ipptool … ipp-everywhere.test` passes except `image/jpeg` (formats are fixed by `-a`) and
+  `overrides-supported` (deliberately not advertised: page overrides are not implemented).
 - Why not a CUPS backend: cupsd runs backends as `_lp` outside the login session, where CoreBluetooth
   cannot ask for permission (Apple's own Bluetooth backend relies on a private entitlement), and macOS 26
   has dropped PPD-based drivers.
@@ -132,8 +138,7 @@ swift build -c release
 
 ```
 Sources/X6HCore     protocol · raster pipeline (SVG/PDF/DXF/raster → 384-dot bitmap) · BLE transport · calibration
-Sources/x6h         the CLI (incl. `x6h driver …`, the system-printer installer)
-Sources/x6h-ippcmd  ippeveprinter's print command: URF/PWG raster → BLE
+Sources/x6h         the CLI, incl. `x6h driver …` (system-printer installer/agent) and `driver job` (URF/PWG → BLE)
 Sources/x6h-gui     the SwiftUI app (scripts/bundle.sh wraps it into x6h.app)
 Sources/x6h-selftest  unit checks as a plain executable
 examples/           the two test patterns this was built for

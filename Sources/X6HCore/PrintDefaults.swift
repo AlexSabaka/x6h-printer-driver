@@ -10,7 +10,12 @@ public struct PrintDefaults: Codable, CustomStringConvertible {
     public var dither = "none"          // DitherMode raw value
     public var gamma = 1.0
     public var threshold = 160
+    /// System printer: drop the blank paper after the last ink row (nil = yes). Optional so older
+    /// settings.json files still decode.
+    public var trimTail: Bool?
     public var updated: String?
+
+    public var trimsTail: Bool { trimTail ?? true }
 
     public init() {}
 
@@ -36,8 +41,8 @@ public struct PrintDefaults: Codable, CustomStringConvertible {
     }
 
     public var description: String {
-        String(format: "energy %d · blackening %d · speed %d · tail feed %d · dither %@ · gamma %.2f · threshold %d%@",
-               energy, blackening, speed, tailFeed, ditherMode.label, gamma, threshold,
+        String(format: "energy %d · blackening %d · speed %d · tail feed %d · dither %@ · gamma %.2f · threshold %d · trim %@%@",
+               energy, blackening, speed, tailFeed, ditherMode.label, gamma, threshold, trimsTail ? "on" : "off",
                updated.map { " · saved \($0)" } ?? " · built-in defaults")
     }
 }

@@ -21,6 +21,14 @@ public struct IPPJob {
         mediaType = env["IPP_MEDIA_TYPE"] ?? IPPJob.member("media-type", in: env["IPP_MEDIA_COL"])
     }
 
+    /// Page indices in print order for `pages` pages: collated = whole document `copies` times,
+    /// uncollated = each page `copies` times.
+    public func sequence(pages: Int) -> [Int] {
+        guard pages > 0 else { return [] }
+        return collated ? (0 ..< copies).flatMap { _ in Array(0 ..< pages) }
+                        : (0 ..< pages).flatMap { Array(repeating: $0, count: copies) }
+    }
+
     /// Value of a scalar member inside a serialised collection.
     public static func member(_ name: String, in collection: String?) -> String? {
         guard let s = collection,

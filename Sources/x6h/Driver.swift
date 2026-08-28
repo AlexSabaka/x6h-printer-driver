@@ -6,7 +6,7 @@ import X6HCore
 struct Driver: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "System printer: install, run or remove the IPP Everywhere queue backed by /usr/bin/ippeveprinter.",
-        subcommands: [Install.self, Uninstall.self, Status.self, Serve.self, Conf.self]
+        subcommands: [Install.self, Uninstall.self, Status.self, Serve.self, Conf.self, Job.self]
     )
 
     struct Conf: ParsableCommand {
@@ -28,8 +28,8 @@ struct Driver: AsyncParsableCommand {
 
         func run() throws {
             let conf = try IPPDriver.writeConf()
-            let cmd = command ?? Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("x6h-ippcmd").path
-            guard FileManager.default.isExecutableFile(atPath: cmd) else { throw ValidationError("x6h-ippcmd not found at \(cmd) — build it or pass --command") }
+            let cmd = try command ?? IPPDriver.writeShim(x6h: Bundle.main.executableURL!.resolvingSymlinksInPath().path)
+            guard FileManager.default.isExecutableFile(atPath: cmd) else { throw ValidationError("print command not found at \(cmd)") }
             guard FileManager.default.isExecutableFile(atPath: IPPDriver.ippeveprinter) else { throw ValidationError("\(IPPDriver.ippeveprinter) is missing on this macOS") }
             let args = IPPDriver.arguments(conf: conf, command: cmd, port: port, local: local, verbose: 1 + verbose)
             eprint("conf: \(conf)")
@@ -65,7 +65,7 @@ struct Driver: AsyncParsableCommand {
 
     struct Install: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Install the X6h system printer: copy the binaries, load the LaunchAgent, add the CUPS queue.", discussion: """
-        Files: \(IPPDriver.binDir.path)/{x6h,x6h-ippcmd}, \(IPPDriver.confURL.path),
+        Files: \(IPPDriver.binDir.path)/{x6h,ippcmd}, \(IPPDriver.confURL.path),
         \(IPPDriver.launchAgentURL.path), log \(IPPDriver.logURL.path).
         Re-running replaces everything (idempotent). If macOS asks whether "x6h" may use Bluetooth, allow it.
         """)
@@ -76,8 +76,6 @@ struct Driver: AsyncParsableCommand {
         func run() throws {
             let fm = FileManager.default
             let exe = Bundle.main.executableURL!.resolvingSymlinksInPath()
-            let srcCmd = exe.deletingLastPathComponent().appendingPathComponent("x6h-ippcmd")
-            guard fm.isExecutableFile(atPath: srcCmd.path) else { throw ValidationError("x6h-ippcmd not found next to \(exe.path) — run `swift build -c release` first") }
             guard fm.isExecutableFile(atPath: IPPDriver.ippeveprinter) else { throw ValidationError("\(IPPDriver.ippeveprinter) is missing on this macOS") }
 
             if Agent.isLoaded {
@@ -92,16 +90,16 @@ struct Driver: AsyncParsableCommand {
             for dir in [IPPDriver.binDir, IPPDriver.spoolURL, IPPDriver.logURL.deletingLastPathComponent(), IPPDriver.launchAgentURL.deletingLastPathComponent()] {
                 try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             }
-            for src in [exe, srcCmd] {
-                let dst = IPPDriver.binDir.appendingPathComponent(src.lastPathComponent)
-                if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
-                try fm.copyItem(at: src, to: dst)
-            }
-            try IPPDriver.writeConf()
             let x6h = IPPDriver.binDir.appendingPathComponent("x6h").path
+            if fm.fileExists(atPath: x6h) { try fm.removeItem(atPath: x6h) }
+            try fm.copyItem(at: exe, to: URL(fileURLWithPath: x6h))
+            try IPPDriver.writeConf()
+            try IPPDriver.writeShim(x6h: x6h)
+            let stale = IPPDriver.binDir.appendingPathComponent("x6h-ippcmd")     // pre-0.4 layout
+            if fm.fileExists(atPath: stale.path) { try fm.removeItem(at: stale) }
             try IPPDriver.launchAgentPlist(x6h: x6h, port: port, local: local, debug: debug)
                 .write(to: IPPDriver.launchAgentURL, atomically: true, encoding: .utf8)
-            eprint("installed \(IPPDriver.binDir.path)/{x6h,x6h-ippcmd}, \(IPPDriver.confURL.lastPathComponent), \(IPPDriver.launchAgentURL.lastPathComponent)")
+            eprint("installed \(IPPDriver.binDir.path)/{x6h,ippcmd}, \(IPPDriver.confURL.lastPathComponent), \(IPPDriver.launchAgentURL.lastPathComponent)")
 
             let (st, out) = Agent.launchctl(["bootstrap", Agent.domain, IPPDriver.launchAgentURL.path])
             guard st == 0 else { throw ValidationError("launchctl bootstrap failed (\(st)): \(out)") }

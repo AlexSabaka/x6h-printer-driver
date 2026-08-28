@@ -68,10 +68,22 @@ public enum IPPDriver {
     public static func arguments(conf: String, command: String, port: Int = defaultPort, local: Bool = false, verbose: Int = 1) -> [String] {
         var a = ["--no-web-forms"]
         if verbose > 0 { a.append("-" + String(repeating: "v", count: min(4, verbose))) }
-        a += ["-a", conf, "-c", command, "-D", "file:///dev/null", "-d", spoolURL.path, "-p", String(port), "-r", "_print"]
+        a += ["-a", conf, "-c", command, "-D", "file:///dev/null", "-d", spoolURL.path, "-p", String(port), "-r", "_print,_universal"]
         if local { a += ["-n", "localhost"] }
         a.append(printerName)
         return a
+    }
+
+    /// ippeveprinter's `-c` target: a two-line exec shim, so the process that touches Bluetooth is the `x6h`
+    /// executable itself (its identity is what the permission is granted to). Returns the shim path.
+    public static var shimURL: URL { binDir.appendingPathComponent("ippcmd") }
+    @discardableResult
+    public static func writeShim(x6h: String) throws -> String {
+        try FileManager.default.createDirectory(at: binDir, withIntermediateDirectories: true)
+        let text = "#!/bin/sh\n# written by x6h driver — ippeveprinter runs this with the spool file as $1\nexec \"\(x6h)\" driver job \"$@\"\n"
+        try text.write(to: shimURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shimURL.path)
+        return shimURL.path
     }
 
     /// Writes the attribute file (always refreshed — it is generated) and the spool dir; returns the conf path.
@@ -179,6 +191,8 @@ public enum IPPDriver {
         ATTR enum orientation-requested-supported 3
         ATTR enum finishings-default 3
         ATTR enum finishings-supported 3
+        ATTR keyword output-bin-default face-up
+        ATTR keyword output-bin-supported face-up
         ATTR boolean page-ranges-supported false
 
         """

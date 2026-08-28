@@ -216,6 +216,10 @@ do {
     let back = try! JSONDecoder().decode(PrintDefaults.self, from: data)
     check(back.ditherMode == .bayer4 && back.gamma == 0.6 && back.energy == 5000, "PrintDefaults JSON round trip")
     check(PrintDefaults.url.lastPathComponent, "settings.json", "settings live next to calibration.json")
+    let legacy = try! JSONDecoder().decode(PrintDefaults.self, from: Data("{\"energy\":8000,\"blackening\":3,\"speed\":10,\"tailFeed\":144,\"dither\":\"fs\",\"gamma\":0.6,\"threshold\":160}".utf8))
+    check(legacy.trimTail == nil && legacy.trimsTail && legacy.energy == 8000, "settings.json without trimTail still decodes, trim defaults on")
+    var t = PrintDefaults(); t.trimTail = false
+    check(try! JSONDecoder().decode(PrintDefaults.self, from: try! JSONEncoder().encode(t)).trimsTail == false, "trimTail false round-trips")
     check(PrintDefaults.url.deletingLastPathComponent(), Calibration.url.deletingLastPathComponent(), "same directory as calibration")
 }
 
@@ -277,6 +281,12 @@ do {
     let j2 = IPPJob(env: ["IPP_MULTIPLE_DOCUMENT_HANDLING": "separate-documents-uncollated-copies"])
     check([j2.copies, j2.collated ? 1 : 0, j2.mediaType == nil ? 1 : 0], [1, 0, 1], "IPPJob defaults")
     check(IPPJob.member("media-type", in: "{media-size-name=custom_x6h-100mm_48x100mm media-type=continuous}"), "continuous", "member after a hyphenated value")
+    check(IPPJob(env: ["IPP_MEDIA_TYPE": "labels"]).mediaType, "labels", "IPP_MEDIA_TYPE wins when present")
+    let c3 = IPPJob(env: ["IPP_COPIES": "3"])
+    check(c3.sequence(pages: 2), [0, 1, 0, 1, 0, 1], "collated copies: document repeated")
+    let u2 = IPPJob(env: ["IPP_COPIES": "2", "IPP_MULTIPLE_DOCUMENT_HANDLING": "separate-documents-uncollated-copies"])
+    check(u2.sequence(pages: 3), [0, 0, 1, 1, 2, 2], "uncollated copies: each page repeated")
+    check(IPPJob(env: [:]).sequence(pages: 0), [], "no pages → no blocks")
 
     // the attribute file: every fixed size appears in all three media attributes, ranges present
     let conf = IPPDriver.conf

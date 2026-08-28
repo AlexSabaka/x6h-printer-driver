@@ -182,6 +182,7 @@ public final class BLEPrinter: NSObject, @unchecked Sendable {
         let mtu = min(chunkSize, max(20, p.maximumWriteValueLength(for: .withoutResponse)))
         var offset = 0
         while offset < stream.count {
+            guard queue.sync(execute: { self.writeChar != nil && p.state == .connected }) else { throw BLEError.disconnected }
             try await waitIfPaused()
             try await waitReady(p)
             let end = min(offset + mtu, stream.count)
@@ -356,6 +357,8 @@ extension BLEPrinter: CBCentralManagerDelegate, CBPeripheralDelegate {
         rs.forEach { $0.w.resume(.failure(BLEError.disconnected)) }
         let ps = pauseWaiters; pauseWaiters.removeAll()
         ps.forEach { $0.resume(.failure(BLEError.disconnected)) }
+        let rw = readyWaiters; readyWaiters.removeAll()
+        rw.forEach { $0.resume(.failure(BLEError.disconnected)) }
     }
 
     public func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {

@@ -377,6 +377,7 @@ struct Defaults: ParsableCommand {
     @Option(help: "none, fs, bayer4, bayer8.") var dither: String?
     @Option(help: "Gamma (< 1 lighter midtones).") var gamma: Double?
     @Option(help: "Threshold 0…255 for dither none.") var threshold: Int?
+    @Option(help: "System printer: on = stop the strip after the last ink row, off = print the full page length.") var trim: String?
     @Flag(help: "Reset to built-in defaults.") var reset = false
 
     func run() throws {
@@ -392,6 +393,14 @@ struct Defaults: ParsableCommand {
         }
         if let v = gamma { guard v > 0 else { throw ValidationError("--gamma must be positive") }; d.gamma = v; changed = true }
         if let v = threshold { d.threshold = max(1, min(254, v)); changed = true }
+        if let v = trim {
+            switch v.lowercased() {
+            case "on", "yes", "true": d.trimTail = true
+            case "off", "no", "false": d.trimTail = false
+            default: throw ValidationError("--trim must be on or off")
+            }
+            changed = true
+        }
         if changed { try d.save(); print("saved → \(PrintDefaults.load())") } else { print(d) }
         print("file: \(PrintDefaults.url.path)")
     }
