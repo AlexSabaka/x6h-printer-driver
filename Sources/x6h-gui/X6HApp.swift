@@ -31,11 +31,27 @@ struct X6HApp: App {
                     .keyboardShortcut("p")
                     .disabled(model.result == nil || printer.isBusy)
             }
+            CommandMenu("Document") {
+                Button("Rotate Clockwise") { model.rotate = (model.rotate + 90) % 360 }.keyboardShortcut("]")
+                Button("Rotate Counterclockwise") { model.rotate = (model.rotate + 270) % 360 }.keyboardShortcut("[")
+                Divider()
+                Button("Actual Size (100 %)") { model.scale = 1 }.keyboardShortcut("0")
+                Button("Fit Width") { model.fitWidth() }.keyboardShortcut("1").disabled(model.effectiveCrop == nil)
+                Button("Auto Crop") { model.cropRect = nil }.keyboardShortcut("a", modifiers: [.command, .shift])
+                Divider()
+                Button("Next Page") { model.nextPage() }.keyboardShortcut(.downArrow, modifiers: [.command, .option]).disabled(model.page >= model.pageCount)
+                Button("Previous Page") { model.previousPage() }.keyboardShortcut(.upArrow, modifiers: [.command, .option]).disabled(model.page <= 1)
+            }
             CommandMenu("Printer") {
-                Button("Connect") { Task { await printer.connect() } }.disabled(printer.isBusy)
+                Button("Connect") { Task { await printer.connect() } }.disabled(printer.isBusy || printer.isReady)
+                Divider()
                 Button("Feed 1 cm") { Task { await printer.feed(lines: Int((10 * model.calibration.dotsPerMmY).rounded())) } }
                     .keyboardShortcut("f", modifiers: [.command, .shift])
                     .disabled(printer.isBusy)
+                Button("Feed 5 cm") { Task { await printer.feed(lines: Int((50 * model.calibration.dotsPerMmY).rounded())) } }
+                    .disabled(printer.isBusy)
+                Divider()
+                Button("Calibrate…") { model.showCalibration = true }.keyboardShortcut("c", modifiers: [.command, .shift])
             }
         }
     }

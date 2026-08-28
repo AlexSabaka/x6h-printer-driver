@@ -13,8 +13,14 @@ struct StatusBar: View {
                 Button("Connect") { Task { await printer.connect() } }
             }
             Spacer()
-            Text(String(format: "cal X %.3f · Y %.3f dots/mm", model.calibration.dotsPerMmX, model.calibration.dotsPerMmY))
-                .font(.caption).foregroundStyle(.secondary)
+            Button {
+                model.showCalibration = true
+            } label: {
+                Text(String(format: "cal X %.3f · Y %.3f dots/mm", model.calibration.dotsPerMmX, model.calibration.dotsPerMmY))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Calibration (⌘⇧C)")
             if case .printing(let p) = printer.state {
                 ProgressView(value: p).frame(width: 120)
             }

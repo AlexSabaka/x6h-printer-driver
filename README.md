@@ -5,16 +5,37 @@ Native macOS (arm64) command-line driver for the **X6h** family of BLE "cat" the
 
 Built to print drill/gasket templates at **exactly 100 % scale** — no phone, no fit-to-page.
 
+![x6h.app](docs/screenshot.png)
+
+Two front ends on one core: the **`x6h` CLI** (automation, scripts, a future MCP) and **`x6h.app`**
+(open a PDF/SVG/DXF/image, pick the page, drag the region, rotate, scale, print).
+
 ## Build
 
 ```sh
-swift build -c release          # → .build/release/x6h
-swift run x6h-selftest          # protocol unit checks (no XCTest needed)
+swift build -c release          # → .build/release/x6h  (CLI)
+scripts/bundle.sh --open        # → .build/x6h.app       (GUI; no Xcode needed)
+swift run x6h-selftest          # protocol/raster unit checks (no XCTest needed)
 ```
 
-Requires macOS 13+. Bluetooth permission is granted to the terminal you run it from.
+Requires macOS 13+, Apple Silicon or Intel. Bluetooth permission: the CLI inherits the terminal's;
+the app asks once (ad-hoc signed; if a rebuild re-asks, sign with a stable identity).
+Prebuilt binaries are attached to the [releases](https://github.com/AlexSabaka/x6h-printer-driver/releases).
 
-## Use
+## The app
+
+- Drop a file on the window, ⌘O, or Finder → Open With. Multi-page PDFs get a thumbnail minimap.
+- The page is shown unrotated; **drag** a rectangle to choose what prints (double-click = auto ink
+  bounds, handles resize, numbers in the side panel). Rotate ⌘] / ⌘[, actual size ⌘0, fit width ⌘1.
+- The **paper preview** is the exact 384-dot bitmap that will be sent — never smoothed, never guessed.
+  Warnings (clipping, too wide) show there.
+- Side panel: margins, alignment, threshold/dither/anti-alias, DXF stroke width, raster width, printer
+  energy/blackening/speed/tail feed. Settings persist; per-document crop/rotate/scale do not.
+- Status bar: connection, calibration summary (click → calibration sheet, ⌘⇧C), progress, **Print** (⌘P).
+- Printer menu: connect, feed 1 / 5 cm (⌘⇧F), calibrate.
+- Launch arguments for automation: `open -a x6h.app file.svg --args -rotate 90 -scale 0.5`.
+
+## The CLI
 
 ```sh
 x6h scan [--all] [--seconds 5]                 # list printers (X6h-XXXX)
@@ -57,9 +78,10 @@ and `ring-gasket.dxf` (100 × 25 mm outline) — print with `--rotate 90`.
 ```
 Sources/X6HCore     protocol · raster pipeline (SVG/PDF/DXF/raster → 384-dot bitmap) · BLE transport · calibration
 Sources/x6h         the CLI
+Sources/x6h-gui     the SwiftUI app (scripts/bundle.sh wraps it into x6h.app)
 Sources/x6h-selftest  unit checks as a plain executable
 examples/           the two test patterns this was built for
-docs/               reference material (parzivail's protocol write-up, not committed)
+docs/               screenshot, UI brief for the design pass, parzivail's protocol write-up (not committed)
 ```
 
 ## Protocol notes (X6h-4822, firmware "3.0.5D")

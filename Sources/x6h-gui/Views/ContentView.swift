@@ -28,6 +28,9 @@ struct ContentView: View {
             StatusBar()
         }
         .toolbar { ToolbarView() }
+        .sheet(isPresented: $model.showCalibration) {
+            CalibrationSheet().environmentObject(model).environmentObject(printer)
+        }
         .overlay {
             if dropTargeted {
                 RoundedRectangle(cornerRadius: 12)

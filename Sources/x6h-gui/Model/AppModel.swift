@@ -41,7 +41,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var renderError: String?
     @Published private(set) var failedCropMm: CGRect?      // crop attempted by a failed (too wide) render
     @Published private(set) var rendering = false
-    @Published var calibration = Calibration.load()
+    @Published var calibration = Calibration.load() { didSet { scheduleRender() } }
+    @Published var showCalibration = false
 
     private var renderTask: Task<Void, Never>?
     private var thumbTask: Task<Void, Never>?
@@ -125,6 +126,10 @@ final class AppModel: ObservableObject {
         thumbnails = [:]
         rasterWidthMm = nil
         cropRect = nil
+        // launch arguments for automation/screenshots: `open -a x6h.app file --args -rotate 90 -scale 0.5`
+        let args = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        if let r = args["rotate"].flatMap({ Int("\($0)") }), r % 90 == 0 { rotate = ((r % 360) + 360) % 360 }
+        if let sc = args["scale"].flatMap({ Double("\($0)") }), sc > 0 { scale = sc }
         if page != 1 { page = 1 } else { reload() }
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
@@ -157,6 +162,9 @@ final class AppModel: ObservableObject {
             }
         }
     }
+
+    func nextPage() { if page < pageCount { page += 1 } }
+    func previousPage() { if page > 1 { page -= 1 } }
 
     func fitWidth() {
         guard let crop = effectiveCrop else { return }
