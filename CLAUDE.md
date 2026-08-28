@@ -14,6 +14,9 @@ Swift CLI (`x6h`) that drives the X6h-4822 BLE thermal printer from macOS. Purpo
 - Test patterns live in the repo root; protocol PDF is parzivail's blog post (git-ignored, 6.7 MB).
 - Rotation is clockwise; crop/clip happen in document space before rotation, so "clip" always removes
   the document's bottom (rotated) or right (unrotated) edge. Captions in the SVG overflow its page.
-- Status: Phase A (protocol/transport) and B (mm-accurate raster, calibrate) done; Phase C = print
-  the ruler, measure, store factors, fit both patterns to ±0.3 mm.
+- Calibration of this unit (2026-08-28): X 8.0000 dots/mm (384 dots = 48.00 mm exactly), Y 7.936 dots/mm
+  (two rulers: 800 lines → 101 mm, 792 lines → 99.6 mm, pooled). Feed axis is ~0.8 % slower than nominal.
+- Completion: the printer answers a queued 0xA3 only after processing everything before it (~11 s for
+  800 lines) — that reply is the completion signal; the busy bit was never seen.
+- Status: Phases A–C done; both patterns printed at true scale with `--rotate 90`.
 - Out of scope so far: 4-bpp gray/LZO (`CF`), Classic-BT SPP, CUPS/GUI.
