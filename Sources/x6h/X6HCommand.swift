@@ -120,6 +120,9 @@ struct RenderFlags: ParsableArguments {
     @Flag(help: "Floyd–Steinberg dither instead of threshold (photos).") var dither = false
     @Flag(help: "Allow clipping more than 3 mm to fit the 48 mm head.") var clip = false
     @Option(help: "left, center, right — placement across the paper.") var align: String = "center"
+    @Option(help: "Scale factor: 1 = true size, 0.5 = half.") var scale: Double = 1.0
+    @Option(name: .customLong("margin-across"), help: "Blank border on both sides across the head, mm.") var marginAcross: Double = 0
+    @Option(name: .customLong("margin-feed"), help: "Blank lines before and after along the feed, mm.") var marginFeed: Double = 0
     @Option(name: .customLong("dpmm-x"), help: "Override calibration: dots per mm across the head.") var dpmmX: Double?
     @Option(name: .customLong("dpmm-y"), help: "Override calibration: dots per mm along the feed.") var dpmmY: Double?
     @Option(name: .customLong("dpi-x"), help: "Same as --dpmm-x, in dpi.") var dpiX: Double?
@@ -145,6 +148,10 @@ struct RenderFlags: ParsableArguments {
         o.antialias = !noAntialias
         o.dither = dither
         o.forceClip = clip
+        guard scale > 0 else { throw ValidationError("--scale must be positive") }
+        o.scale = scale
+        o.marginAcrossMm = max(0, marginAcross)
+        o.marginFeedMm = max(0, marginFeed)
         switch align.lowercased() {
         case "left": o.align = .left
         case "right": o.align = .right
@@ -172,7 +179,7 @@ struct Print: AsyncParsableCommand {
         eprint(String(format: "source:  %@  %@  %.1f × %.1f mm", (file as NSString).lastPathComponent, doc.kind, doc.sizeMm.width, doc.sizeMm.height))
         eprint(String(format: "ink:     x %.1f–%.1f  y %.1f–%.1f mm  (%.1f × %.1f mm)", r.docInkMm.minX, r.docInkMm.maxX, r.docInkMm.minY, r.docInkMm.maxY, r.docInkMm.width, r.docInkMm.height))
         eprint(String(format: "scale:   X %.4f  Y %.4f dots/mm%@", ro.dotsPerMmX, ro.dotsPerMmY, cal.updated == nil && render.dpmmX == nil && render.dpmmY == nil && render.dpiX == nil && render.dpiY == nil ? "  (defaults — run `x6h calibrate`)" : ""))
-        eprint(String(format: "output:  %d × %d dots → %.2f × %.2f mm on paper, rotate %d, tail feed %d lines", r.bitmap.width, r.bitmap.height, r.printedMm.width, r.printedMm.height, ro.rotate, opts.feed))
+        eprint(String(format: "output:  %d × %d dots → %.2f × %.2f mm on paper (scale %.3g), rotate %d, tail feed %d lines", r.bitmap.width, r.bitmap.height, r.printedMm.width, r.printedMm.height, ro.scale, ro.rotate, opts.feed))
         eprint("job:     \(job.count) packets, \(JobBuilder.byteCount(job)) bytes")
         for w in r.warnings { eprint("warning: \(w)") }
         if let p = render.preview {

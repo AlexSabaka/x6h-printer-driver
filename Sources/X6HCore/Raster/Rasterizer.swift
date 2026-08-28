@@ -28,13 +28,21 @@ public struct RenderOptions {
     public var clipToleranceMm = 3.0     // silently-with-warning clip up to this; refuse beyond unless forceClip
     public var forceClip = false
     public var align: Bitmap1.Align = .center
+    public var scale = 1.0               // 1 = true size; 0.5 = half
+    public var marginAcrossMm = 0.0      // blank border on both sides across the head (reduces usable width)
+    public var marginFeedMm = 0.0        // blank lines before and after along the feed
     public init() {}
+
+    /// Dots available across the head after margins.
+    public var usableWidthDots: Int { max(8, Bitmap1.printerWidth - 2 * Int((marginAcrossMm * dotsPerMmX).rounded())) }
+    public var usableWidthMm: Double { Double(usableWidthDots) / dotsPerMmX }
 }
 
 public struct RenderResult {
     public var bitmap: Bitmap1                  // 384 wide, ready for JobBuilder
     public var docInkMm: CGRect                 // ink bounding box in document mm
-    public var printedMm: CGSize                // final area on paper (X across, Y along feed)
+    public var cropMm: CGRect                   // crop actually used, document mm (after any clipping)
+    public var printedMm: CGSize                // final area on paper (X across, Y along feed), margins excluded
     public var clippedMm: Double                // how much of the document was cut to fit
     public var warnings: [String]
 }
@@ -44,8 +52,8 @@ public enum Rasterizer {
         var warnings = doc.warnings
         let swap = (o.rotate / 90) % 2 != 0
         // document-space scales so that after rotation each device axis gets its own dots/mm
-        let sx = swap ? o.dotsPerMmY : o.dotsPerMmX
-        let sy = swap ? o.dotsPerMmX : o.dotsPerMmY
+        let sx = (swap ? o.dotsPerMmY : o.dotsPerMmX) * o.scale
+        let sy = (swap ? o.dotsPerMmX : o.dotsPerMmY) * o.scale
         let wPx = max(1, Int((Double(doc.sizeMm.width) * sx).rounded(.up)))
         let hPx = max(1, Int((Double(doc.sizeMm.height) * sy).rounded(.up)))
         let mmPerDot = 1.0 / min(sx, sy)
@@ -70,23 +78,45 @@ public enum Rasterizer {
         }
 
         // fit across the head; the document axis that ends up across the head is height when rotated
+        let usable = o.usableWidthDots
         let acrossPx = swap ? ch : cw
         var clippedMm = 0.0
-        if acrossPx > Bitmap1.printerWidth {
-            let overflow = acrossPx - Bitmap1.printerWidth
+        if acrossPx > usable {
+            let overflow = acrossPx - usable
             clippedMm = Double(overflow) / o.dotsPerMmX
             let widthMm = Double(acrossPx) / o.dotsPerMmX
             guard clippedMm <= o.clipToleranceMm || o.forceClip else {
                 throw RasterError.tooWide(overflowMm: clippedMm, widthMm: widthMm)
             }
-            warnings.append(String(format: "clipped %.2f mm off the document's %@ edge to fit the 48 mm head", clippedMm, swap ? "bottom" : "right"))
+            warnings.append(String(format: "clipped %.2f mm off the document's %@ edge to fit %.1f mm", clippedMm, swap ? "bottom" : "right", o.usableWidthMm))
             if swap { ch -= overflow } else { cw -= overflow }
         }
+        let cropMm = CGRect(x: Double(cx) / sx, y: Double(cy) / sy, width: Double(cw) / sx, height: Double(ch) / sy)
 
         full = full.cropped(x: cx, y: cy, width: cw, height: ch).rotated(o.rotate)
-        let placed = full.placed(width: Bitmap1.printerWidth, align: o.align)
         let printed = CGSize(width: Double(full.width) / o.dotsPerMmX, height: Double(full.height) / o.dotsPerMmY)
-        return RenderResult(bitmap: placed, docInkMm: docInkMm, printedMm: printed, clippedMm: clippedMm, warnings: warnings)
+        let feedMargin = Int((o.marginFeedMm * o.dotsPerMmY).rounded())
+        let placed = full.placed(width: usable, align: o.align)
+            .placed(width: Bitmap1.printerWidth, align: .center)
+            .paddedAlongFeed(feedMargin)
+        return RenderResult(bitmap: placed, docInkMm: docInkMm, cropMm: cropMm, printedMm: printed, clippedMm: clippedMm, warnings: warnings)
+    }
+
+    /// On-screen rendering of a page: RGB, anti-aliased, `dotsPerMm` pixels per millimetre.
+    public static func renderCGImage(_ doc: Document, dotsPerMm: Double) throws -> CGImage {
+        let w = max(1, Int((Double(doc.sizeMm.width) * dotsPerMm).rounded(.up)))
+        let h = max(1, Int((Double(doc.sizeMm.height) * dotsPerMm).rounded(.up)))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw RasterError.cannotRender }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.scaleBy(x: dotsPerMm, y: dotsPerMm)
+        doc.draw(ctx, 1.0 / dotsPerMm)
+        guard let img = ctx.makeImage() else { throw RasterError.cannotRender }
+        return img
     }
 
     /// White RGBA context (Gray contexts silently fail for NSImage/SVG), flipped to y-down,

@@ -53,6 +53,9 @@ public final class BLEPrinter: NSObject, @unchecked Sendable {
     public static let namePrefixes = ["X6h-", "X6H-", "x6h-"]
 
     public var log: (String) -> Void = { _ in }
+    public var onDisconnect: (() -> Void)?
+    public var isConnected: Bool { queue.sync { peripheral?.state == .connected && writeChar != nil } }
+    public var connectedName: String? { queue.sync { peripheral?.state == .connected ? peripheral?.name : nil } }
     public var chunkSize = 180          // TinyPrint imgMTU for the X6h profile
     public var chunkDelayMs = 4         // TinyPrint "interval"
 
@@ -341,6 +344,7 @@ extension BLEPrinter: CBCentralManagerDelegate, CBPeripheralDelegate {
     public func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         log("disconnected\(error.map { ": \($0.localizedDescription)" } ?? "")")
         writeChar = nil; notifyChar = nil
+        onDisconnect?()
         connectWaiter?.resume(.failure(BLEError.disconnected))
         let rs = replyWaiters; replyWaiters.removeAll()
         rs.forEach { $0.w.resume(.failure(BLEError.disconnected)) }

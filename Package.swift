@@ -16,6 +16,8 @@ let package = Package(
             dependencies: ["X6HCore", .product(name: "ArgumentParser", package: "swift-argument-parser")],
             path: "Sources/x6h"
         ),
+        // SwiftUI app; scripts/bundle.sh wraps it into x6h.app.
+        .executableTarget(name: "x6h-gui", dependencies: ["X6HCore"], path: "Sources/x6h-gui", exclude: ["Resources"]),
         // Unit checks as a plain executable: this machine has Command Line Tools only (no XCTest).
         .executableTarget(name: "x6h-selftest", dependencies: ["X6HCore"], path: "Sources/x6h-selftest"),
     ]

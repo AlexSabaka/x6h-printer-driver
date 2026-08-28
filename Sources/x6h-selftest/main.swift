@@ -1,5 +1,8 @@
 import Foundation
+import CoreGraphics
 import X6HCore
+
+extension RenderOptions { init(rotate90: Bool) { self.init(); rotate = rotate90 ? 90 : 0 } }
 
 // Minimal assert harness — no XCTest in the Command Line Tools toolchain.
 var failures = 0
@@ -140,6 +143,46 @@ if FileManager.default.fileExists(atPath: svgPath) {
     // 0.12 mm cross-hair lines must survive: ink count should be well above the bar+frame alone
     check(r.bitmap.inkCount > 6000, "hairlines survive (ink \(r.bitmap.inkCount))")
 } else { print("note: examples/ring-drill-template.svg not found (run from the repo root), SVG checks skipped") }
+
+
+// Scale, margins, cropMm, pageCount
+if FileManager.default.fileExists(atPath: dxfPath) {
+    let doc = try! DocumentLoader.load(path: dxfPath)
+    var o = RenderOptions(); o.rotate = 90; o.scale = 0.5
+    let half = try! Rasterizer.render(doc, o)
+    check(abs(half.printedMm.width - 12.6) < 0.3 && abs(half.printedMm.height - 50.1) < 0.3, "scale 0.5 halves printed size (got \(half.printedMm))")
+    check(abs(half.cropMm.width - 100.3) < 0.3, "cropMm stays in document mm under scale (got \(half.cropMm))")
+    var m = RenderOptions(); m.rotate = 90; m.marginFeedMm = 5
+    let padded = try! Rasterizer.render(doc, m)
+    let plain = try! Rasterizer.render(doc, RenderOptions.init(rotate90: true))
+    check(padded.bitmap.height, plain.bitmap.height + 80, "feed margin 5 mm adds 40 lines each side")
+    check(padded.bitmap.row(0).allSatisfy { $0 == 0 } && padded.bitmap.row(padded.bitmap.height - 1).allSatisfy { $0 == 0 }, "feed margins are blank")
+    var a = RenderOptions(); a.rotate = 90; a.marginAcrossMm = 12       // usable 24 mm < 25.2 mm ink → clip 1.2 mm
+    let narrow = try! Rasterizer.render(doc, a)
+    check(narrow.bitmap.width, 384, "across margin keeps the 384 canvas")
+    check(abs(narrow.printedMm.width - 24.0) < 0.15 && narrow.clippedMm > 1.0 && narrow.clippedMm < 1.5, "across margin shrinks usable width and clips (got \(narrow.printedMm.width), clipped \(narrow.clippedMm))")
+    check((0 ..< 96).allSatisfy { narrow.bitmap[$0, narrow.bitmap.height / 2] == 0 }, "left across-margin is blank")
+    let auto = try! Rasterizer.render(doc, RenderOptions.init(rotate90: true))
+    check(auto.cropMm == auto.docInkMm, "auto crop reports the ink bbox")
+    check(doc.pageCount, 1, "dxf pageCount 1")
+    check(narrow.bitmap.cgImage() != nil, "bitmap → CGImage")
+}
+do {
+    // two-page PDF generated on the fly
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("x6h-selftest-\(getpid()).pdf")
+    var box = CGRect(x: 0, y: 0, width: 200, height: 100)
+    let ctx = CGContext(tmp as CFURL, mediaBox: &box, nil)!
+    for _ in 0 ..< 2 { ctx.beginPDFPage(nil); ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fill(CGRect(x: 10, y: 10, width: 50, height: 20)); ctx.endPDFPage() }
+    ctx.closePDF()
+    let d1 = try! DocumentLoader.load(path: tmp.path, page: 2)
+    check(d1.pageCount, 2, "pdf pageCount 2")
+    check(abs(d1.sizeMm.width - 70.56) < 0.01, "pdf 200 pt = 70.56 mm")
+    let r = try! Rasterizer.render(d1, RenderOptions())
+    check(abs(r.docInkMm.width - 17.64) < 0.2 && abs(r.docInkMm.minY - (100 - 30) * 25.4 / 72) < 0.2, "pdf y-up flipped correctly (ink \(r.docInkMm))")
+    check((try? DocumentLoader.load(path: tmp.path, page: 3)) == nil, "pdf page 3 of 2 refused")
+    check((try? Rasterizer.renderCGImage(d1, dotsPerMm: 4))?.width, 283, "renderCGImage size")
+    try? FileManager.default.removeItem(at: tmp)
+}
 
 print(failures == 0 ? "OK — \(checks) checks passed" : "FAILED — \(failures)/\(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// Row-major 1-bit bitmap, one byte per pixel (0 white, 1 black) for simplicity.
 public struct Bitmap1 {
@@ -91,5 +92,27 @@ public extension Bitmap1 {
         var out = Bitmap1(width: canvas, height: height)
         for y in 0 ..< height { for x in 0 ..< width { out[x + offset, y] = self[x, y] } }
         return out
+    }
+}
+
+public extension Bitmap1 {
+    /// Blank lines added before and after (along the feed).
+    func paddedAlongFeed(_ lines: Int) -> Bitmap1 {
+        guard lines > 0 else { return self }
+        var out = Bitmap1(width: width, height: height + 2 * lines)
+        out.pixels.replaceSubrange(lines * width ..< lines * width + pixels.count, with: pixels)
+        return out
+    }
+
+    /// 8-bit grayscale CGImage, black ink on white, magnified `scale`×.
+    func cgImage(scale: Int = 1) -> CGImage? {
+        let s = max(1, scale)
+        let w = width * s, h = height * s
+        var bytes = [UInt8](repeating: 255, count: w * h)
+        for y in 0 ..< h { for x in 0 ..< w where self[x / s, y / s] != 0 { bytes[y * w + x] = 0 } }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w,
+                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 }

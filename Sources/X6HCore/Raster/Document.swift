@@ -7,11 +7,12 @@ import CoreGraphics
 public struct Document {
     public let kind: String
     public let sizeMm: CGSize
+    public let pageCount: Int
     public let warnings: [String]
     public let draw: (CGContext, _ mmPerDot: Double) -> Void
 
-    public init(kind: String, sizeMm: CGSize, warnings: [String] = [], draw: @escaping (CGContext, Double) -> Void) {
-        self.kind = kind; self.sizeMm = sizeMm; self.warnings = warnings; self.draw = draw
+    public init(kind: String, sizeMm: CGSize, pageCount: Int = 1, warnings: [String] = [], draw: @escaping (CGContext, Double) -> Void) {
+        self.kind = kind; self.sizeMm = sizeMm; self.pageCount = pageCount; self.warnings = warnings; self.draw = draw
     }
 }
 
@@ -71,7 +72,7 @@ public enum DocumentLoader {
         guard let pg = doc.page(at: page) else { throw DocumentError.badPage(page) }
         let box = pg.getBoxRect(.cropBox)
         let w = Double(box.width) * mmPerPt, h = Double(box.height) * mmPerPt
-        return Document(kind: "pdf page \(page)/\(doc.numberOfPages)", sizeMm: CGSize(width: w, height: h)) { ctx, _ in
+        return Document(kind: "pdf page \(page)/\(doc.numberOfPages)", sizeMm: CGSize(width: w, height: h), pageCount: doc.numberOfPages) { ctx, _ in
             ctx.saveGState()
             ctx.scaleBy(x: mmPerPt, y: mmPerPt)            // pt → mm
             ctx.translateBy(x: 0, y: box.height)           // PDF is y-up
@@ -81,6 +82,8 @@ public enum DocumentLoader {
             ctx.restoreGState()
         }
     }
+
+    public static let supportedExtensions = ["pdf", "svg", "dxf", "png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "heic", "webp"]
 
     public static func loadDXF(path: String, strokeMm: Double) throws -> Document {
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) ?? String(contentsOfFile: path, encoding: .isoLatin1) else {
