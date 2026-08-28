@@ -9,6 +9,10 @@ public struct GrayPage {
     public var dpiX: Double
     public var dpiY: Double
     public var index: Int            // 1-based page number in the stream
+    public var format = ""           // as decoded, e.g. "8-bit sgray" — for logs
+
+    /// Pixels darker than mid-gray, for a quick "is there anything on it" in logs.
+    public var darkCount: Int { lum.reduce(0) { $0 + ($1 < 128 ? 1 : 0) } }
 
     public init(width: Int, height: Int, lum: [UInt8], dpiX: Double, dpiY: Double, index: Int = 1) {
         precondition(lum.count == width * height)
@@ -91,8 +95,10 @@ public enum RasterInput {
                 for y in 0 ..< h { flipped.replaceSubrange((h - 1 - y) * w ..< (h - y) * w, with: lum[y * w ..< (y + 1) * w]) }
                 lum = flipped
             }
-            try onPage(GrayPage(width: w, height: h, lum: lum,
-                                dpiX: Double(hdr.HWResolution.0), dpiY: Double(hdr.HWResolution.1), index: index))
+            var page = GrayPage(width: w, height: h, lum: lum,
+                                dpiX: Double(hdr.HWResolution.0), dpiY: Double(hdr.HWResolution.1), index: index)
+            page.format = "\(bpp)-bit \(rgb ? "rgb" : ink ? "black" : "gray") (cspace \(cs.rawValue))"
+            try onPage(page)
         }
     }
 

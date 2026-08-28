@@ -66,12 +66,14 @@ public enum PrintSession {
             let tag = many ? "block \(n)/\(blocks.count) " : ""
             log("\(tag)sent in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, printing…")
             let budget = completionBudget(packets: job.count)
-            if let r = try? await p.waitForReply(cmd: Cmd.devState.rawValue, after: mark, timeout: budget) {
+            do {
+                let r = try await p.waitForReply(cmd: Cmd.devState.rawValue, after: mark, timeout: budget)
                 let st = DeviceState(raw: r.payload)
                 last = st
                 log("\(tag)done in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s: \(st)")
                 completed?(n, st)
-            } else {
+            } catch BLEError.timeout {
+                // Only a silent printer is tolerated: the bytes are in its buffer and it usually finishes anyway.
                 log("warning: \(tag)no completion reply within \(Int(budget)) s — the printer may still be finishing; job was fully sent")
                 completed?(n, nil)
             }

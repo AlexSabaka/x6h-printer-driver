@@ -47,7 +47,7 @@ var pageCount = 0
 do {
     try RasterInput.readPages(path: path) { page in
         pageCount += 1
-        if debug && page.index == 1 { emit(String(format: "DEBUG: page 1: %d × %d px @ %.0f × %.0f dpi", page.width, page.height, page.dpiX, page.dpiY)) }
+        if debug { emit(String(format: "DEBUG: page %d: %d × %d px @ %.0f × %.0f dpi, %@, %d dark px", page.index, page.width, page.height, page.dpiX, page.dpiY, page.format, page.darkCount)) }
         if let (bmp, warnings) = try PageFit.bitmap(page, policy) {
             strips.append(bmp)
             for w in warnings { emit("INFO: page \(page.index): \(w)") }
