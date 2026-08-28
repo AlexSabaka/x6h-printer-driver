@@ -20,9 +20,37 @@ Requires macOS 13+. Bluetooth permission is granted to the terminal you run it f
 x6h scan [--all] [--seconds 5]                 # list printers (X6h-XXXX)
 x6h status                                     # state / firmware string
 x6h feed 48                                    # feed 48 dot-lines (≈ 6 mm); negative retracts
-x6h print image.png [--energy 5000] [--speed 10] [--blackening 3] [--feed 144] [--dry-run --hex]
+x6h print file.{svg,pdf,dxf,png,jpg} [--rotate 90] [--crop auto|none|x,y,w,h] [--preview out.png] [--dry-run]
+x6h calibrate                                  # print the ruler; then measure and store:
+x6h calibrate --measured-x 47.9 --measured-y 152.3
 x6h raw --cmd A8 --payload 00                  # send any command, dump replies
 ```
+
+### Printing at true scale
+
+`print` renders vector input (SVG via CoreSVG, PDF via CoreGraphics, DXF via a built-in reader for
+LINE/CIRCLE/ARC/POLYLINE) straight to printer dots using the stored dots-per-mm for each axis —
+no fit-to-page, ever. Defaults: `--crop auto` trims to the ink bounding box, `--rotate 0`,
+`--align center`. If the printed area is wider than the 48 mm head it is clipped by up to 3 mm
+(with a warning) from the document's far edge; larger overflow is refused unless `--clip`.
+Useful flags: `--threshold 160` (anti-aliased hairlines survive), `--no-antialias`, `--dither`
+(photos), `--stroke-mm 0.2` (DXF line width), `--width-mm` (physical size for raster input),
+`--dpmm-x/--dpmm-y` or `--dpi-x/--dpi-y` (one-off scale override), `--preview out.png --preview-scale 2`.
+
+Print-side knobs: `--energy` (0xAF, default 5000), `--speed` (0xBD, 10), `--blackening` (0xA4, 3),
+`--feed` (tail feed lines, 144), `--raw-lines`, `--dry-run [--hex]`.
+
+### Calibration
+
+The head has 384 dots on nominally 8 dots/mm; the feed axis is whatever the stepper does
+(measured ~1.5× nominal on this unit). `x6h calibrate` prints a frame 384 dots × 100 mm-nominal.
+Measure the frame's **outer** width and length with calipers and feed the numbers back with
+`--measured-x/--measured-y`; the tool stores dots/mm per axis in
+`~/Library/Application Support/x6h/calibration.json` (`--show`, `--reset`, `--set-x/--set-y`).
+Every later `print` uses those factors.
+
+Test patterns: `ring-drill-template.svg` (100 mm bar, 4 × Ø12 hubs, 48 × Ø1.5 holes) and
+`ring-gasket.dxf` (100 × 25 mm outline) — print with `--rotate 90`.
 
 ## Protocol notes (X6h-4822, firmware "3.0.5D")
 

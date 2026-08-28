@@ -66,5 +66,80 @@ do {
     check(Bitmap1(width: 4, height: 4).inkBounds == nil, "blank bounds nil")
 }
 
+
+// Geometry ops
+do {
+    var b = Bitmap1(width: 3, height: 2)         // row0: 1 0 0 / row1: 0 0 1
+    b[0, 0] = 1; b[2, 1] = 1
+    let r90 = b.rotated(90)                      // CW: 2 wide × 3 tall; old top-left → new top-right
+    check([r90.width, r90.height], [2, 3], "rotate 90 dims")
+    check(r90[1, 0], 1, "rotate 90 moves top-left to top-right")
+    check(r90[0, 2], 1, "rotate 90 moves bottom-right to bottom-left")
+    check(b.rotated(90).rotated(270).pixels, b.pixels, "rotate 90 then 270 is identity")
+    check(b.rotated(180).rotated(180).pixels, b.pixels, "rotate 180 twice is identity")
+    let c = b.cropped(x: 1, y: 0, width: 2, height: 2)
+    check([c.width, c.height, Int(c[1, 1])], [2, 2, 1], "crop")
+    let pl = Bitmap1(width: 4, height: 1, pixels: [1, 1, 1, 1]).placed(width: 10, align: .center)
+    check(pl.pixels, [0, 0, 0, 1, 1, 1, 1, 0, 0, 0], "placed center")
+}
+
+// Ruler
+do {
+    let r = Ruler.bitmap(lengthLines: 800)
+    check([r.width, r.height], [384, 800], "ruler dims")
+    check([r[0, 0], r[383, 799], r[383, 0], r[0, 799]], [1, 1, 1, 1], "ruler frame corners")
+    check(r[192, 400], 1, "ruler centre square")
+    check(r[100, 400], 0, "ruler interior blank")
+}
+
+// DXF + rendering on the real test patterns (skipped if not run from the repo root)
+let root = FileManager.default.currentDirectoryPath
+let dxfPath = root + "/ring-gasket.dxf"
+let svgPath = root + "/ring-drill-template.svg"
+if FileManager.default.fileExists(atPath: dxfPath) {
+    let dxf = try! DXFParser.parse(try! String(contentsOfFile: dxfPath, encoding: .utf8))
+    check(dxf.counts["LINE"], 4, "dxf LINE count")
+    check(dxf.counts["CIRCLE"], 52, "dxf CIRCLE count")
+    check(dxf.bounds.map { [$0.minX, $0.minY, $0.width, $0.height] }, [0, 0, 100, 25], "dxf bounds 100 × 25 mm")
+    let doc = dxf.document(strokeMm: 0.2)
+    check([doc.sizeMm.width, doc.sizeMm.height], [102, 27], "dxf page = bounds + 1 mm margin")
+    var o = RenderOptions(); o.rotate = 90
+    let r = try! Rasterizer.render(doc, o)
+    check(r.bitmap.width, 384, "dxf rotated fits 384")
+    check(abs(r.printedMm.width - 25.2) < 0.4, "dxf printed width ≈ 25.2 mm (got \(r.printedMm.width))")
+    check(abs(r.printedMm.height - 100.2) < 0.4, "dxf printed length ≈ 100.2 mm (got \(r.printedMm.height))")
+    check(r.clippedMm, 0, "dxf nothing clipped")
+    // unrotated: 100 mm across a 48 mm head must refuse
+    var o0 = RenderOptions()
+    check((try? Rasterizer.render(doc, o0)) == nil, "dxf unrotated refuses (too wide)")
+    o0.forceClip = true
+    check((try? Rasterizer.render(doc, o0))?.bitmap.width, 384, "dxf unrotated --clip forces fit")
+    // unit scaling
+    check((try? DXFParser.parse("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n1\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n1\n21\n0\n0\nENDSEC\n0\nEOF\n"))?.bounds?.width == 25.4, "dxf inches → mm")
+} else { print("note: ring-gasket.dxf not found in cwd, DXF checks skipped") }
+
+if FileManager.default.fileExists(atPath: svgPath) {
+    let doc = try! DocumentLoader.load(path: svgPath)
+    check(abs(doc.sizeMm.width - 116) < 0.01 && abs(doc.sizeMm.height - 63) < 0.01, "svg page 116 × 63 mm (got \(doc.sizeMm))")
+    var o = RenderOptions(); o.rotate = 90
+    let r = try! Rasterizer.render(doc, o)
+    check(r.docInkMm.width > 100.1 && r.docInkMm.maxX <= 116.0, "svg ink spans from the frame to the page edge (captions overflow the page) (got \(r.docInkMm))")
+    check(abs(r.docInkMm.minX - 7.9) < 0.3, "svg ink starts at x ≈ 7.9 mm (got \(r.docInkMm.minX))")
+    check(r.docInkMm.height > 49 && r.docInkMm.height < 51, "svg ink height ≈ 49.8 mm (got \(r.docInkMm.height))")
+    check(r.bitmap.width, 384, "svg rotated → 384 wide")
+    check(r.clippedMm > 1.0 && r.clippedMm < 3.0, "svg clips ~1.7 mm of captions (got \(r.clippedMm))")
+    check(abs(r.printedMm.height - r.docInkMm.width) < 0.01, "svg ink width becomes feed length")
+    // the 100 mm bar: a full-length run of black in the rotated bitmap at the bar's row
+    var longestRun = 0
+    for x in 0 ..< 384 {
+        var run = 0, best = 0
+        for y in 0 ..< r.bitmap.height { if r.bitmap[x, y] != 0 { run += 1; best = max(best, run) } else { run = 0 } }
+        longestRun = max(longestRun, best)
+    }
+    check(abs(Double(longestRun) / 8.0 - 100.0) < 0.5, "100 mm bar is ≈ 800 dots long (got \(longestRun))")
+    // 0.12 mm cross-hair lines must survive: ink count should be well above the bar+frame alone
+    check(r.bitmap.inkCount > 6000, "hairlines survive (ink \(r.bitmap.inkCount))")
+} else { print("note: ring-drill-template.svg not found in cwd, SVG checks skipped") }
+
 print(failures == 0 ? "OK — \(checks) checks passed" : "FAILED — \(failures)/\(checks) checks failed")
 exit(failures == 0 ? 0 : 1)
