@@ -49,8 +49,18 @@ Measure the frame's **outer** width and length with calipers and feed the number
 `~/Library/Application Support/x6h/calibration.json` (`--show`, `--reset`, `--set-x/--set-y`).
 Every later `print` uses those factors.
 
-Test patterns: `ring-drill-template.svg` (100 mm bar, 4 × Ø12 hubs, 48 × Ø1.5 holes) and
-`ring-gasket.dxf` (100 × 25 mm outline) — print with `--rotate 90`.
+Test patterns in `examples/`: `ring-drill-template.svg` (100 mm bar, 4 × Ø12 hubs, 48 × Ø1.5 holes)
+and `ring-gasket.dxf` (100 × 25 mm outline) — print with `--rotate 90`.
+
+## Layout
+
+```
+Sources/X6HCore     protocol · raster pipeline (SVG/PDF/DXF/raster → 384-dot bitmap) · BLE transport · calibration
+Sources/x6h         the CLI
+Sources/x6h-selftest  unit checks as a plain executable
+examples/           the two test patterns this was built for
+docs/               reference material (parzivail's protocol write-up, not committed)
+```
 
 ## Protocol notes (X6h-4822, firmware "3.0.5D")
 
@@ -61,7 +71,12 @@ Test patterns: `ring-drill-template.svg` (100 mm bar, 4 × Ø12 hubs, 48 × Ø1.
   one packet per scanline (`BF` RLE if ≤ 48 B else `A2` raw, LSB = leftmost pixel, 1 = black),
   `BD` again every 200 lines → `A1 feed + 11` → `A3 status`.
 - USB-C on the printer is charge-only.
+- Measured on this unit: head exactly 8.000 dots/mm; feed axis 7.952 dots/mm (0.6 % slow) — hence per-axis calibration.
 
 Sources: [parzivail's write-up](https://parzivail.github.io/ble-thermal-printer/),
 [nazarovmi/tinyprint-x6h](https://github.com/nazarovmi/tinyprint-x6h),
 [Dejniel/TiMini-Print](https://github.com/Dejniel/TiMini-Print).
+
+## License
+
+MIT.

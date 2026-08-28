@@ -94,8 +94,8 @@ do {
 
 // DXF + rendering on the real test patterns (skipped if not run from the repo root)
 let root = FileManager.default.currentDirectoryPath
-let dxfPath = root + "/ring-gasket.dxf"
-let svgPath = root + "/ring-drill-template.svg"
+let dxfPath = root + "/examples/ring-gasket.dxf"
+let svgPath = root + "/examples/ring-drill-template.svg"
 if FileManager.default.fileExists(atPath: dxfPath) {
     let dxf = try! DXFParser.parse(try! String(contentsOfFile: dxfPath, encoding: .utf8))
     check(dxf.counts["LINE"], 4, "dxf LINE count")
@@ -116,7 +116,7 @@ if FileManager.default.fileExists(atPath: dxfPath) {
     check((try? Rasterizer.render(doc, o0))?.bitmap.width, 384, "dxf unrotated --clip forces fit")
     // unit scaling
     check((try? DXFParser.parse("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n1\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n1\n21\n0\n0\nENDSEC\n0\nEOF\n"))?.bounds?.width == 25.4, "dxf inches → mm")
-} else { print("note: ring-gasket.dxf not found in cwd, DXF checks skipped") }
+} else { print("note: examples/ring-gasket.dxf not found (run from the repo root), DXF checks skipped") }
 
 if FileManager.default.fileExists(atPath: svgPath) {
     let doc = try! DocumentLoader.load(path: svgPath)
@@ -139,7 +139,7 @@ if FileManager.default.fileExists(atPath: svgPath) {
     check(abs(Double(longestRun) / 8.0 - 100.0) < 0.5, "100 mm bar is ≈ 800 dots long (got \(longestRun))")
     // 0.12 mm cross-hair lines must survive: ink count should be well above the bar+frame alone
     check(r.bitmap.inkCount > 6000, "hairlines survive (ink \(r.bitmap.inkCount))")
-} else { print("note: ring-drill-template.svg not found in cwd, SVG checks skipped") }
+} else { print("note: examples/ring-drill-template.svg not found (run from the repo root), SVG checks skipped") }
 
 print(failures == 0 ? "OK — \(checks) checks passed" : "FAILED — \(failures)/\(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

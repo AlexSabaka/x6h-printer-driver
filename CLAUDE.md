@@ -11,7 +11,7 @@ Swift CLI (`x6h`) that drives the X6h-4822 BLE thermal printer from macOS. Purpo
 - `Sources/x6h` — ArgumentParser CLI. `Sources/x6h-selftest` — unit checks (no XCTest on this Mac: CLT only, no Xcode).
 - Printer facts: 384 dots, nominal 8 dots/mm (203 dpi) — TinyPrint's profile says 200 dpi; head width 48 mm.
   Firmware reports "3.0.5D". `A3` status reply `00 12 29` = ok; busy bit never observed so far.
-- Test patterns live in the repo root; protocol PDF is parzivail's blog post (git-ignored, 6.7 MB).
+- Test patterns live in `examples/`; parzivail's protocol PDF is in `docs/` (git-ignored, 6.7 MB).
 - Rotation is clockwise; crop/clip happen in document space before rotation, so "clip" always removes
   the document's bottom (rotated) or right (unrotated) edge. Captions in the SVG overflow its page.
 - Calibration of this unit (2026-08-28): X 8.0000 dots/mm (384 dots = 48.00 mm exactly), Y 7.952 dots/mm
