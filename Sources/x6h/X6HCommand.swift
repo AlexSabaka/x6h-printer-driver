@@ -195,6 +195,7 @@ struct Calibrate: AsyncParsableCommand {
     @Option(name: .customLong("length-mm"), help: "Nominal ruler length along the feed.") var lengthMm: Double = 100
     @Option(name: .customLong("measured-x"), help: "Measured outer width of the last ruler, mm.") var measuredX: Double?
     @Option(name: .customLong("measured-y"), help: "Measured outer length of the last ruler, mm.") var measuredY: Double?
+    @Option(name: .customLong("ruler-lines"), help: "Line count of the ruler you measured (default: the last one printed).") var rulerLines: Int?
     @Option(name: .customLong("set-x"), help: "Directly set dots/mm across the head.") var setX: Double?
     @Option(name: .customLong("set-y"), help: "Directly set dots/mm along the feed.") var setY: Double?
     @Flag(help: "Show stored calibration.") var show = false
@@ -213,7 +214,7 @@ struct Calibrate: AsyncParsableCommand {
             print(String(format: "X: %d dots measured %.2f mm → %.4f dots/mm", dots, mx, cal.dotsPerMmX))
         }
         if let my = measuredY {
-            guard let lines = cal.rulerLinesY else { throw ValidationError("no ruler has been printed yet — run `x6h calibrate` first so the line count is known") }
+            guard let lines = rulerLines ?? cal.rulerLinesY else { throw ValidationError("no ruler has been printed yet — run `x6h calibrate` first, or pass --ruler-lines N") }
             cal.dotsPerMmY = Double(lines) / my; changed = true
             print(String(format: "Y: %d lines measured %.2f mm → %.4f dots/mm", lines, my, cal.dotsPerMmY))
         }
@@ -226,10 +227,13 @@ struct Calibrate: AsyncParsableCommand {
         let job = JobBuilder.build(bmp, opts.jobOptions)
         eprint(String(format: "ruler: %d dots × %d lines (nominal %.1f × %.1f mm at current calibration)", bmp.width, bmp.height, Double(bmp.width) / cal.dotsPerMmX, Double(lines) / cal.dotsPerMmY))
         if let p = preview { try PNGWriter.write(bmp, to: p); eprint("preview: \(p)") }
-        try await sendJob(job, dev: dev, opts: opts)
         if !opts.dryRun {
+            // remember the geometry first: a lost completion reply must not lose the line count
             cal.rulerDotsX = bmp.width; cal.rulerLinesY = lines
             try cal.save()
+        }
+        try await sendJob(job, dev: dev, opts: opts)
+        if !opts.dryRun {
             print("Measure the OUTER frame with calipers, then: x6h calibrate --measured-x <mm> --measured-y <mm>")
         }
     }
@@ -247,14 +251,22 @@ func sendJob(_ job: [[UInt8]], dev: DeviceOptions, opts: PrintOptions) async thr
     eprint("printer state: \(st)")
     if !st.ok { throw ValidationError("printer not ready: \(st)") }
     let t0 = Date()
+    let mark = p.replyCount
     var lastPct = -1
     try await p.send(job) { done, total in
         let pct = done * 100 / total
         if pct / 10 != lastPct / 10 { eprint("  \(pct)%"); lastPct = pct }
     }
-    eprint("sent in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, waiting for printer…")
-    let final = try await p.waitIdle(timeout: 90)
-    eprint("done: \(final)")
+    eprint("sent in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, printing…")
+    // The job ends with 0xA3; its reply comes back once the printer has worked through the buffer.
+    let budget = 20.0 + Double(job.count) * 0.05
+    do {
+        let r = try await p.waitForReply(cmd: Cmd.devState.rawValue, after: mark, timeout: budget)
+        eprint("done in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s: \(DeviceState(raw: r.payload))")
+    } catch {
+        eprint("warning: no completion reply within \(Int(budget)) s — the printer may still be finishing; job was fully sent")
+    }
+    try? await Task.sleep(nanoseconds: 300_000_000)
 }
 
 struct Raw: AsyncParsableCommand {

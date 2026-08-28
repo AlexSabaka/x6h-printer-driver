@@ -70,7 +70,11 @@ public final class BLEPrinter: NSObject, @unchecked Sendable {
     private var pauseWaiters: [Waiter<Void>] = []
     private var replyWaiters: [(cmd: UInt8, w: Waiter<Packet>)] = []
     private(set) var paused = false
-    public private(set) var lastReplies: [Packet] = []
+    private var replySeq = 0
+    private var replyLog: [(seq: Int, pkt: Packet)] = []
+    public var lastReplies: [Packet] { queue.sync { replyLog.map { $0.pkt } } }
+    /// Monotonic count of replies received so far; use with `waitForReply(after:)`.
+    public var replyCount: Int { queue.sync { replySeq } }
 
     public override init() {
         super.init()
@@ -199,6 +203,24 @@ public final class BLEPrinter: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Wait for a reply with `cmd` that arrived after reply number `seq` (or arrives within `timeout`).
+    /// The printer answers a queued 0xA3 only once it has processed everything before it, which makes
+    /// the job's trailing 0xA3 a completion signal.
+    public func waitForReply(cmd: UInt8, after seq: Int, timeout: TimeInterval) async throws -> Packet {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Packet, Error>) in
+            queue.async {
+                let w = Waiter(c)
+                if let hit = self.replyLog.first(where: { $0.seq > seq && $0.pkt.cmd == cmd }) {
+                    w.resume(.success(hit.pkt)); return
+                }
+                self.replyWaiters.append((cmd, w))
+                self.queue.asyncAfter(deadline: .now() + timeout) {
+                    w.resume(.failure(BLEError.timeout(String(format: "no 0x%02X reply within %.0f s", cmd, timeout))))
+                }
+            }
+        }
+    }
+
     /// Wait until the printer stops reporting busy (polls 0xA3).
     public func waitIdle(timeout: TimeInterval = 60, poll: TimeInterval = 0.5) async throws -> DeviceState {
         let deadline = Date().addingTimeInterval(timeout)
@@ -278,8 +300,9 @@ public final class BLEPrinter: NSObject, @unchecked Sendable {
             }
             return
         }
-        lastReplies.append(pkt)
-        if lastReplies.count > 64 { lastReplies.removeFirst() }
+        replySeq += 1
+        replyLog.append((replySeq, pkt))
+        if replyLog.count > 64 { replyLog.removeFirst() }
         if let i = replyWaiters.firstIndex(where: { $0.cmd == pkt.cmd }) {
             let w = replyWaiters.remove(at: i).w
             w.resume(.success(pkt))
