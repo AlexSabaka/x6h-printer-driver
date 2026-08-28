@@ -38,6 +38,7 @@ struct SidePanel: View {
                     Text("Threshold").tag(DitherMode.none); Text("Floyd–Steinberg").tag(DitherMode.fs)
                     Text("Bayer 4×4").tag(DitherMode.bayer4); Text("Bayer 8×8").tag(DitherMode.bayer8)
                 }
+                .pickerStyle(.menu)
                 if model.dither == .none {
                     LabeledContent("Threshold \(model.threshold)") {
                         Slider(value: Binding(get: { Double(model.threshold) }, set: { model.threshold = Int($0) }), in: 1 ... 254).frame(width: 140)
@@ -54,7 +55,7 @@ struct SidePanel: View {
                     }
                 }
             }
-            Section("Printer") {
+            Section("Printer  (shared with the CLI: x6h defaults)") {
                 LabeledContent("Energy") { IntField(value: $model.energy, range: 1 ... 65535) }
                 LabeledContent("Blackening") { Picker("", selection: $model.blackening) { ForEach(1 ... 5, id: \.self) { Text("\($0)") } }.labelsHidden().frame(width: 60) }
                 LabeledContent("Speed") { IntField(value: $model.speed, range: 1 ... 255) }

@@ -25,7 +25,9 @@ Swift CLI (`x6h`) that drives the X6h-4822 BLE thermal printer from macOS. Purpo
   (rulers 800→101 mm, 792→99.6 mm; SVG bar 100.2 → refined to 7.952). Feed axis is ~0.8 % slower than nominal.
 - Completion: the printer answers a queued 0xA3 only after processing everything before it (~11 s for
   800 lines) — that reply is the completion signal; the busy bit was never seen.
-- Status: CLI v0.1 (phases A–C) and GUI v0.2 (phases A–C) done; both patterns print at true scale.
+- Preferred print settings (`PrintDefaults`, settings.json next to calibration.json) are shared by CLI and app;
+  chosen 2026-08-28 from the test strips: energy 8000, Floyd–Steinberg, gamma 0.6.
+- Status: v0.3 — CLI + app + calibration + quality patterns done; side quest closed.
   UI/UX design pass is Sable's: `docs/ui-brief-for-sable.md`.
 - Tone: `Dithering` (threshold / FS / Bayer 4·8 + gamma) and `TestPatterns` (tone strip, energy detail block)
   are dot-space, not mm-space — deliberately independent of calibration.

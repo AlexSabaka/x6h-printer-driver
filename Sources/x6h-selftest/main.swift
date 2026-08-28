@@ -208,5 +208,16 @@ do {
     check((0 ..< 384).contains { det[$0, 10] == 1 }, "label text rendered")
 }
 
+
+do {
+    var d = PrintDefaults()
+    d.ditherMode = .bayer4; d.gamma = 0.6
+    let data = try! JSONEncoder().encode(d)
+    let back = try! JSONDecoder().decode(PrintDefaults.self, from: data)
+    check(back.ditherMode == .bayer4 && back.gamma == 0.6 && back.energy == 5000, "PrintDefaults JSON round trip")
+    check(PrintDefaults.url.lastPathComponent, "settings.json", "settings live next to calibration.json")
+    check(PrintDefaults.url.deletingLastPathComponent(), Calibration.url.deletingLastPathComponent(), "same directory as calibration")
+}
+
 print(failures == 0 ? "OK — \(checks) checks passed" : "FAILED — \(failures)/\(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

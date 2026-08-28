@@ -30,7 +30,7 @@ struct X6H: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "x6h",
         abstract: "Native macOS driver for the X6h BLE thermal printer (384-dot, '51 78' protocol).",
-        subcommands: [Scan.self, Status.self, Feed.self, Print.self, Calibrate.self, Test.self, Raw.self]
+        subcommands: [Scan.self, Status.self, Feed.self, Print.self, Calibrate.self, Test.self, Defaults.self, Raw.self]
     )
 }
 
@@ -88,21 +88,27 @@ struct Feed: AsyncParsableCommand {
 }
 
 struct PrintOptions: ParsableArguments {
-    @Option(help: "Head energy (0xAF). X6h TinyPrint default 5000; text uses 8000.") var energy: Int = 5000
-    @Option(help: "Feed speed divisor (0xBD), smaller = faster.") var speed: Int = 10
-    @Option(help: "Blackening 1…5 (0xA4).") var blackening: Int = 3
-    @Option(help: "Tail feed in dot-lines after the image.") var feed: Int = 144
+    @Option(help: "Head energy (0xAF). Default from `x6h defaults`.") var energy: Int?
+    @Option(help: "Feed speed divisor (0xBD), smaller = faster.") var speed: Int?
+    @Option(help: "Blackening 1…5 (0xA4).") var blackening: Int?
+    @Option(help: "Tail feed in dot-lines after the image.") var feed: Int?
     @Flag(help: "Use text mode (0xBE 01).") var text = false
     @Flag(help: "Send every line as raw 0xA2 (no RLE).") var rawLines = false
     @Flag(help: "Build the job but do not connect; print a summary.") var dryRun = false
     @Flag(help: "With --dry-run: dump all packets as hex.") var hex = false
 
+    let defaults = PrintDefaults.load()
+    var resolvedEnergy: Int { energy ?? defaults.energy }
+    var resolvedSpeed: Int { speed ?? defaults.speed }
+    var resolvedBlackening: Int { blackening ?? defaults.blackening }
+    var resolvedFeed: Int { feed ?? defaults.tailFeed }
+
     var jobOptions: JobOptions {
         var o = JobOptions()
-        o.energy = UInt16(clamping: energy)
-        o.speed = UInt8(clamping: speed)
-        o.blackening = blackening
-        o.tailFeed = UInt16(clamping: feed)
+        o.energy = UInt16(clamping: resolvedEnergy)
+        o.speed = UInt8(clamping: resolvedSpeed)
+        o.blackening = resolvedBlackening
+        o.tailFeed = UInt16(clamping: resolvedFeed)
         o.textMode = text
         o.forceRaw = rawLines
         return o
@@ -115,10 +121,10 @@ struct RenderFlags: ParsableArguments {
     @Option(name: .customLong("width-mm"), help: "Physical width for raster inputs (else DPI metadata).") var widthMm: Double?
     @Option(help: "PDF page number.") var page: Int = 1
     @Option(name: .customLong("stroke-mm"), help: "Line width for DXF input.") var strokeMm: Double = 0.2
-    @Option(help: "Luminance below this is black (0…255). 160 keeps anti-aliased hairlines.") var threshold: Int = 160
+    @Option(help: "Luminance below this is black (0…255). Default from `x6h defaults`.") var threshold: Int?
     @Flag(name: .customLong("no-antialias"), help: "Render without anti-aliasing.") var noAntialias = false
-    @Option(help: "none (threshold), fs (Floyd–Steinberg), bayer4, bayer8.") var dither: String = "none"
-    @Option(help: "Gamma applied before threshold/dither: < 1 lighter midtones (dot gain), > 1 darker.") var gamma: Double = 1.0
+    @Option(help: "none (threshold), fs (Floyd–Steinberg), bayer4, bayer8. Default from `x6h defaults`.") var dither: String?
+    @Option(help: "Gamma before threshold/dither: < 1 lighter midtones (dot gain), > 1 darker. Default from `x6h defaults`.") var gamma: Double?
     @Flag(help: "Allow clipping more than 3 mm to fit the 48 mm head.") var clip = false
     @Option(help: "left, center, right — placement across the paper.") var align: String = "center"
     @Option(help: "Scale factor: 1 = true size, 0.5 = half.") var scale: Double = 1.0
@@ -131,7 +137,7 @@ struct RenderFlags: ParsableArguments {
     @Option(help: "Write the final 384-wide bitmap as PNG (works with --dry-run).") var preview: String?
     @Option(name: .customLong("preview-scale"), help: "Magnify the preview N×.") var previewScale: Int = 1
 
-    func renderOptions(_ cal: Calibration) throws -> RenderOptions {
+    func renderOptions(_ cal: Calibration, _ d: PrintDefaults = PrintDefaults.load()) throws -> RenderOptions {
         var o = RenderOptions()
         o.dotsPerMmX = dpmmX ?? dpiX.map { $0 / 25.4 } ?? cal.dotsPerMmX
         o.dotsPerMmY = dpmmY ?? dpiY.map { $0 / 25.4 } ?? cal.dotsPerMmY
@@ -145,12 +151,13 @@ struct RenderFlags: ParsableArguments {
             guard v.count == 4 else { throw ValidationError("--crop must be auto, none, or x,y,w,h (mm)") }
             o.crop = .rect(x: v[0], y: v[1], w: v[2], h: v[3])
         }
-        o.threshold = threshold
+        o.threshold = threshold ?? d.threshold
         o.antialias = !noAntialias
-        guard let mode = DitherMode(rawValue: dither.lowercased()) else { throw ValidationError("--dither must be none, fs, bayer4 or bayer8") }
+        guard let mode = DitherMode(rawValue: (dither ?? d.dither).lowercased()) else { throw ValidationError("--dither must be none, fs, bayer4 or bayer8") }
         o.dither = mode
-        guard gamma > 0 else { throw ValidationError("--gamma must be positive") }
-        o.gamma = gamma
+        let g = gamma ?? d.gamma
+        guard g > 0 else { throw ValidationError("--gamma must be positive") }
+        o.gamma = g
         o.forceClip = clip
         guard scale > 0 else { throw ValidationError("--scale must be positive") }
         o.scale = scale
@@ -183,7 +190,8 @@ struct Print: AsyncParsableCommand {
         eprint(String(format: "source:  %@  %@  %.1f × %.1f mm", (file as NSString).lastPathComponent, doc.kind, doc.sizeMm.width, doc.sizeMm.height))
         eprint(String(format: "ink:     x %.1f–%.1f  y %.1f–%.1f mm  (%.1f × %.1f mm)", r.docInkMm.minX, r.docInkMm.maxX, r.docInkMm.minY, r.docInkMm.maxY, r.docInkMm.width, r.docInkMm.height))
         eprint(String(format: "scale:   X %.4f  Y %.4f dots/mm%@", ro.dotsPerMmX, ro.dotsPerMmY, cal.updated == nil && render.dpmmX == nil && render.dpmmY == nil && render.dpiX == nil && render.dpiY == nil ? "  (defaults — run `x6h calibrate`)" : ""))
-        eprint(String(format: "output:  %d × %d dots → %.2f × %.2f mm on paper (scale %.3g), rotate %d, tail feed %d lines", r.bitmap.width, r.bitmap.height, r.printedMm.width, r.printedMm.height, ro.scale, ro.rotate, opts.feed))
+        eprint(String(format: "output:  %d × %d dots → %.2f × %.2f mm on paper (scale %.3g), rotate %d, tail feed %d lines", r.bitmap.width, r.bitmap.height, r.printedMm.width, r.printedMm.height, ro.scale, ro.rotate, opts.resolvedFeed))
+        eprint(String(format: "tone:    %@, gamma %.2f, threshold %d · energy %d, blackening %d, speed %d", ro.dither.label, ro.gamma, ro.threshold, opts.resolvedEnergy, opts.resolvedBlackening, opts.resolvedSpeed))
         eprint("job:     \(job.count) packets, \(JobBuilder.byteCount(job)) bytes")
         for w in r.warnings { eprint("warning: \(w)") }
         if let p = render.preview {
@@ -353,7 +361,7 @@ struct Test: AsyncParsableCommand {
             var combos: [(Int, Int)] = []
             for b in bs { for e in es { combos.append((e, b)) } }
             for (i, (e, b)) in combos.enumerated() {
-                let bmp = TestPatterns.detail(label: "E \(e)  B \(b)  S \(opts.speed)")
+                let bmp = TestPatterns.detail(label: "E \(e)  B \(b)  S \(opts.resolvedSpeed)")
                 if i == 0, let p = preview { try PNGWriter.write(bmp, to: p); eprint("preview: \(p)") }
                 var jo = opts.jobOptions
                 jo.energy = UInt16(clamping: e); jo.blackening = b
@@ -391,4 +399,33 @@ func sendJobs(_ jobs: [[[UInt8]]], dev: DeviceOptions, opts: PrintOptions) async
         eprint("block \(i + 1)/\(jobs.count) done")
     }
     try? await Task.sleep(nanoseconds: 300_000_000)
+}
+
+struct Defaults: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Show or set preferred print settings (shared with the app; stored next to calibration.json).")
+    @Option(help: "Head energy (0xAF).") var energy: Int?
+    @Option(help: "Blackening 1…5.") var blackening: Int?
+    @Option(help: "Feed speed divisor.") var speed: Int?
+    @Option(help: "Tail feed lines.") var feed: Int?
+    @Option(help: "none, fs, bayer4, bayer8.") var dither: String?
+    @Option(help: "Gamma (< 1 lighter midtones).") var gamma: Double?
+    @Option(help: "Threshold 0…255 for dither none.") var threshold: Int?
+    @Flag(help: "Reset to built-in defaults.") var reset = false
+
+    func run() throws {
+        var d = reset ? PrintDefaults() : PrintDefaults.load()
+        var changed = reset
+        if let v = energy { d.energy = max(1, min(65535, v)); changed = true }
+        if let v = blackening { d.blackening = max(1, min(5, v)); changed = true }
+        if let v = speed { d.speed = max(1, min(255, v)); changed = true }
+        if let v = feed { d.tailFeed = max(0, min(2000, v)); changed = true }
+        if let v = dither {
+            guard let m = DitherMode(rawValue: v.lowercased()) else { throw ValidationError("--dither must be none, fs, bayer4 or bayer8") }
+            d.ditherMode = m; changed = true
+        }
+        if let v = gamma { guard v > 0 else { throw ValidationError("--gamma must be positive") }; d.gamma = v; changed = true }
+        if let v = threshold { d.threshold = max(1, min(254, v)); changed = true }
+        if changed { try d.save(); print("saved → \(PrintDefaults.load())") } else { print(d) }
+        print("file: \(PrintDefaults.url.path)")
+    }
 }

@@ -75,6 +75,16 @@ Read the tone strip to choose `--dither` and `--gamma` (thermal dot gain makes m
 solid block fully black, 1-dot lines still separate, 1-px checker not smeared, 8 px text legible.
 The app has both under Printer → Print Tone Test / Print Detail Block and exposes dither mode + gamma.
 
+### Preferred settings
+
+```sh
+x6h defaults                                   # show
+x6h defaults --energy 8000 --dither fs --gamma 0.6
+```
+
+Stored in `~/Library/Application Support/x6h/settings.json` next to the calibration; the CLI uses
+them as flag defaults and the app loads/saves the same file from its Printer / Image sections.
+
 ### Calibration
 
 The head has 384 dots on nominally 8 dots/mm; the feed axis is whatever the stepper does
