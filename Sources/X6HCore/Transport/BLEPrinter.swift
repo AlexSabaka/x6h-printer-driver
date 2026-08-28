@@ -94,11 +94,17 @@ public final class BLEPrinter: NSObject, @unchecked Sendable {
                 if let r = self.stateResult() { w.resume(r); return }
                 self.stateWaiters.append(w)
                 self.queue.asyncAfter(deadline: .now() + timeout) {
-                    w.resume(.failure(BLEError.timeout("Bluetooth did not power on")))
+                    let msg = self.central.state == .unknown
+                        ? "waiting for Bluetooth permission (System Settings → Privacy & Security → Bluetooth)"
+                        : "Bluetooth did not power on"
+                    w.resume(.failure(BLEError.timeout(msg)))
                 }
             }
         }
     }
+
+    /// True once the system has answered the permission prompt and the radio is on.
+    public var isPoweredOn: Bool { queue.sync { central.state == .poweredOn } }
 
     /// Scan for `duration` seconds. `all == false` keeps only X6h-looking devices.
     public func scan(duration: TimeInterval, all: Bool = false) async throws -> [DiscoveredPrinter] {
@@ -116,8 +122,8 @@ public final class BLEPrinter: NSObject, @unchecked Sendable {
     }
 
     /// Connect to the first printer matching `target` (name prefix / full name / UUID), or any X6h.
-    public func connect(target: String? = nil, timeout: TimeInterval = 10) async throws {
-        try await waitPoweredOn()
+    public func connect(target: String? = nil, timeout: TimeInterval = 10, powerOnTimeout: TimeInterval = 5) async throws {
+        try await waitPoweredOn(timeout: powerOnTimeout)
         queue.sync {
             found.removeAll()
             central.scanForPeripherals(withServices: nil, options: nil)

@@ -14,35 +14,72 @@ final class AppModel: ObservableObject {
     @Published private(set) var pageImage: CGImage?
     @Published var page = 1 { didSet { if page != oldValue { reload() } } }
     @Published private(set) var pageCount = 1
+    @Published private(set) var thumbnails: [Int: CGImage] = [:]
 
     // render options (document space)
     @Published var rotate = 0 { didSet { scheduleRender() } }
     @Published var scale = 1.0 { didSet { scheduleRender() } }
     @Published var cropRect: CGRect? { didSet { scheduleRender() } }          // nil = auto (ink bbox)
-    @Published var marginAcross = 0.0 { didSet { scheduleRender() } }
-    @Published var marginFeed = 0.0 { didSet { scheduleRender() } }
-    @Published var threshold = 160 { didSet { scheduleRender() } }
-    @Published var dither = false { didSet { scheduleRender() } }
-    @Published var antialias = true { didSet { scheduleRender() } }
-    @Published var align: Bitmap1.Align = .center { didSet { scheduleRender() } }
+    @Published var marginAcross = 0.0 { didSet { scheduleRender(); persist() } }
+    @Published var marginFeed = 0.0 { didSet { scheduleRender(); persist() } }
+    @Published var threshold = 160 { didSet { scheduleRender(); persist() } }
+    @Published var dither = false { didSet { scheduleRender(); persist() } }
+    @Published var antialias = true { didSet { scheduleRender(); persist() } }
+    @Published var align: Bitmap1.Align = .center { didSet { scheduleRender(); persist() } }
     @Published var forceClip = false { didSet { scheduleRender() } }
-    @Published var strokeMm = 0.2 { didSet { reload() } }
+    @Published var strokeMm = 0.2 { didSet { reload(); persist() } }
     @Published var rasterWidthMm: Double? { didSet { reload() } }
 
     // job options
-    @Published var energy = 5000
-    @Published var blackening = 3
-    @Published var speed = 10
-    @Published var tailFeed = 144
+    @Published var energy = 5000 { didSet { persist() } }
+    @Published var blackening = 3 { didSet { persist() } }
+    @Published var speed = 10 { didSet { persist() } }
+    @Published var tailFeed = 144 { didSet { persist() } }
 
     // derived
     @Published private(set) var result: RenderResult?
     @Published private(set) var renderError: String?
+    @Published private(set) var failedCropMm: CGRect?      // crop attempted by a failed (too wide) render
     @Published private(set) var rendering = false
     @Published var calibration = Calibration.load()
 
     private var renderTask: Task<Void, Never>?
+    private var thumbTask: Task<Void, Never>?
     private var generation = 0
+    private var loadingPrefs = true
+
+    init() {
+        let d = UserDefaults.standard
+        if d.object(forKey: "marginAcross") != nil { marginAcross = d.double(forKey: "marginAcross") }
+        if d.object(forKey: "marginFeed") != nil { marginFeed = d.double(forKey: "marginFeed") }
+        if d.object(forKey: "threshold") != nil { threshold = d.integer(forKey: "threshold") }
+        if d.object(forKey: "dither") != nil { dither = d.bool(forKey: "dither") }
+        if d.object(forKey: "antialias") != nil { antialias = d.bool(forKey: "antialias") }
+        if let a = d.string(forKey: "align") { align = a == "left" ? .left : a == "right" ? .right : .center }
+        if d.object(forKey: "strokeMm") != nil { strokeMm = d.double(forKey: "strokeMm") }
+        if d.object(forKey: "energy") != nil { energy = d.integer(forKey: "energy") }
+        if d.object(forKey: "blackening") != nil { blackening = d.integer(forKey: "blackening") }
+        if d.object(forKey: "speed") != nil { speed = d.integer(forKey: "speed") }
+        if d.object(forKey: "tailFeed") != nil { tailFeed = d.integer(forKey: "tailFeed") }
+        loadingPrefs = false
+    }
+
+    private func persist() {
+        guard !loadingPrefs else { return }
+        let d = UserDefaults.standard
+        d.set(marginAcross, forKey: "marginAcross"); d.set(marginFeed, forKey: "marginFeed")
+        d.set(threshold, forKey: "threshold"); d.set(dither, forKey: "dither"); d.set(antialias, forKey: "antialias")
+        d.set(align == .left ? "left" : align == .right ? "right" : "center", forKey: "align")
+        d.set(strokeMm, forKey: "strokeMm")
+        d.set(energy, forKey: "energy"); d.set(blackening, forKey: "blackening"); d.set(speed, forKey: "speed"); d.set(tailFeed, forKey: "tailFeed")
+    }
+
+    var isDXF: Bool { url?.pathExtension.lowercased() == "dxf" }
+    var isRaster: Bool { document?.kind == "raster" }
+    var pageSizeMm: CGSize { document?.sizeMm ?? .zero }
+
+    /// The crop that is (or would be) used: explicit rect, else the auto ink bbox from the last render.
+    var effectiveCrop: CGRect? { cropRect ?? result?.cropMm ?? failedCropMm }
 
     var renderOptions: RenderOptions {
         var o = RenderOptions()
@@ -72,6 +109,10 @@ final class AppModel: ObservableObject {
 
     var job: [[UInt8]]? { result.map { JobBuilder.build($0.bitmap, jobOptions) } }
 
+    static func isSupported(_ url: URL) -> Bool {
+        DocumentLoader.supportedExtensions.contains(url.pathExtension.lowercased())
+    }
+
     func openPanel() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = DocumentLoader.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
@@ -81,9 +122,11 @@ final class AppModel: ObservableObject {
 
     func open(url: URL) {
         self.url = url
-        page = 1
+        thumbnails = [:]
+        rasterWidthMm = nil
         cropRect = nil
-        reload()
+        if page != 1 { page = 1 } else { reload() }
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
 
     func reload() {
@@ -96,17 +139,40 @@ final class AppModel: ObservableObject {
             pageImage = try Rasterizer.renderCGImage(doc, dotsPerMm: 6)
             renderError = nil
             scheduleRender()
+            if doc.pageCount > 1 && thumbnails.isEmpty { buildThumbnails(path: url.path, count: doc.pageCount) }
         } catch {
-            document = nil; pageImage = nil; result = nil
+            document = nil; pageImage = nil; result = nil; failedCropMm = nil
             renderError = "\(error)"
         }
     }
 
+    private func buildThumbnails(path: String, count: Int) {
+        thumbTask?.cancel()
+        thumbTask = Task.detached(priority: .utility) { [weak self] in
+            for n in 1 ... count {
+                if Task.isCancelled { return }
+                guard let doc = try? DocumentLoader.load(path: path, page: n),
+                      let img = try? Rasterizer.renderCGImage(doc, dotsPerMm: 0.6) else { continue }
+                await MainActor.run { self?.thumbnails[n] = img }
+            }
+        }
+    }
+
     func fitWidth() {
-        guard let r = result else { return }
-        let across = (rotate / 90) % 2 != 0 ? r.cropMm.height : r.cropMm.width   // document mm
+        guard let crop = effectiveCrop else { return }
+        let across = (rotate / 90) % 2 != 0 ? crop.height : crop.width   // document mm
         guard across > 0 else { return }
         scale = renderOptions.usableWidthMm / across
+    }
+
+    /// Clamp a crop rect to the page.
+    func clamped(_ r: CGRect) -> CGRect {
+        let p = pageSizeMm
+        var x0 = max(0, min(r.minX, p.width)), y0 = max(0, min(r.minY, p.height))
+        var x1 = max(0, min(r.maxX, p.width)), y1 = max(0, min(r.maxY, p.height))
+        if x1 - x0 < 0.5 { x1 = min(p.width, x0 + 0.5); x0 = x1 - 0.5 }
+        if y1 - y0 < 0.5 { y1 = min(p.height, y0 + 0.5); y0 = y1 - 0.5 }
+        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
     func scheduleRender() {
@@ -124,8 +190,10 @@ final class AppModel: ObservableObject {
                 guard let self, gen == self.generation else { return }
                 self.rendering = false
                 switch outcome {
-                case .success(let r): self.result = r; self.renderError = nil
-                case .failure(let e): self.result = nil; self.renderError = "\(e)"
+                case .success(let r): self.result = r; self.renderError = nil; self.failedCropMm = nil
+                case .failure(let e):
+                    self.result = nil; self.renderError = "\(e)"
+                    if case RasterError.tooWide(_, _, _, let crop) = e { self.failedCropMm = crop }
                 }
             }
         }

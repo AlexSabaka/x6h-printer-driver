@@ -30,6 +30,9 @@ final class PrinterModel: ObservableObject {
 
     var isReady: Bool { if case .ready = state { return printer.isConnected }; return false }
 
+    var errorMessage: String? { if case .error(let e) = state { return e }; return nil }
+    func clearError() { if case .error = state { state = printer.isConnected ? .ready(printer.connectedName ?? "X6h") : .disconnected } }
+
     func append(_ s: String) {
         log.append(s)
         if log.count > 200 { log.removeFirst(log.count - 200) }
@@ -39,7 +42,7 @@ final class PrinterModel: ObservableObject {
         if isReady { return }
         state = .connecting
         do {
-            try await printer.connect(target: nil, timeout: 8)
+            try await printer.connect(target: nil, timeout: 8, powerOnTimeout: 120)   // the TCC prompt may sit there a while
             let name = printer.connectedName ?? "X6h"
             state = .ready(name)
             if let info = try? await printer.query(Commands.devInfo(), timeout: 1.5) {

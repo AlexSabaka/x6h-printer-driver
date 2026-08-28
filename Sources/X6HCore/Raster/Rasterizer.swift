@@ -4,13 +4,14 @@ import CoreGraphics
 public enum RasterError: Error, CustomStringConvertible {
     case cannotRender
     case blank
-    case tooWide(overflowMm: Double, widthMm: Double)
+    /// `cropMm` is the crop that was attempted (document mm) so callers can still offer "fit width".
+    case tooWide(overflowMm: Double, widthMm: Double, usableMm: Double, cropMm: CGRect)
     public var description: String {
         switch self {
         case .cannotRender: return "cannot create render context"
         case .blank: return "nothing to print: document renders blank"
-        case .tooWide(let o, let w):
-            return String(format: "printed area is %.1f mm across but the head is 48 mm: %.1f mm too wide. Rotate, crop, or pass --clip.", w, o)
+        case .tooWide(let o, let w, let u, _):
+            return String(format: "printed area is %.1f mm across but only %.1f mm fit: %.1f mm too wide. Rotate, crop, scale down, or allow clipping.", w, u, o)
         }
     }
 }
@@ -86,7 +87,8 @@ public enum Rasterizer {
             clippedMm = Double(overflow) / o.dotsPerMmX
             let widthMm = Double(acrossPx) / o.dotsPerMmX
             guard clippedMm <= o.clipToleranceMm || o.forceClip else {
-                throw RasterError.tooWide(overflowMm: clippedMm, widthMm: widthMm)
+                throw RasterError.tooWide(overflowMm: clippedMm, widthMm: widthMm, usableMm: o.usableWidthMm,
+                                          cropMm: CGRect(x: Double(cx) / sx, y: Double(cy) / sy, width: Double(cw) / sx, height: Double(ch) / sy))
             }
             warnings.append(String(format: "clipped %.2f mm off the document's %@ edge to fit %.1f mm", clippedMm, swap ? "bottom" : "right", o.usableWidthMm))
             if swap { ch -= overflow } else { cw -= overflow }
